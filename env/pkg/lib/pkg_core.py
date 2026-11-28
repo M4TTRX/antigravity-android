@@ -785,6 +785,36 @@ def _write_runtime_bridges(prefix: str, rel_files: List[str]) -> None:
         bridge = os.path.join(runtime_bin, bname)
         if os.path.exists(bridge) and not _is_agy_fallback_shim(bridge):
             continue
+        extra = ""
+        if bname in ("bash", "sh"):
+            extra = (
+                'if [ -z "${BASH_ENV:-}" ] && [ -r "$PREFIX/etc/profile.d/05-plugin-env.sh" ]; then\n'
+                '  export BASH_ENV="$PREFIX/etc/profile.d/05-plugin-env.sh"\n'
+                "fi\n"
+                'if [ -z "${GIT_CONFIG_COUNT:-}" ] && [ -x "$PREFIX/bin/agy-git-credential" ]; then\n'
+                "  export GIT_CONFIG_COUNT=1\n"
+                '  export GIT_CONFIG_KEY_0="credential.https://github.com.helper"\n'
+                '  export GIT_CONFIG_VALUE_0="$PREFIX/bin/agy-git-credential"\n'
+                "fi\n"
+            )
+        elif bname in ("gh", "git"):
+            if bname == "git":
+                extra += (
+                    'if [ -z "${GIT_CONFIG_COUNT:-}" ] && [ -x "$PREFIX/bin/agy-git-credential" ]; then\n'
+                    "  export GIT_CONFIG_COUNT=1\n"
+                    '  export GIT_CONFIG_KEY_0="credential.https://github.com.helper"\n'
+                    '  export GIT_CONFIG_VALUE_0="$PREFIX/bin/agy-git-credential"\n'
+                    "fi\n"
+                )
+            extra += (
+                '_agy_secrets="${AGY_PLUGIN_SECRETS_FILE:-${XDG_CONFIG_HOME:-${HOME:-$(dirname "$PREFIX")}/.config}/antigravity/plugin-secrets.json}"\n'
+                'if [ -r "$_agy_secrets" ] && [ -x "$PREFIX/bin/python3" ] && [ -f "$PREFIX/bin/agy-plugin-env" ]; then\n'
+                '  if [ -z "${GH_TOKEN:-}" ] && [ -z "${GITHUB_TOKEN:-}" ] || [ -n "${AGY_ACCOUNT:-}" ]; then\n'
+                f'    exec "$PREFIX/bin/python3" -B "$PREFIX/bin/agy-plugin-env" exec -- "$PREFIX/bin/{bname}" "$@"\n'
+                "  fi\n"
+                "fi\n"
+                "unset _agy_secrets\n"
+            )
         body = (
             "#!/system/bin/sh\n"
             f"# AGY bridge -> bionic $PREFIX/bin/{bname}\n"
@@ -805,6 +835,7 @@ def _write_runtime_bridges(prefix: str, rel_files: List[str]) -> None:
             'export GIT_TEMPLATE_DIR="$PREFIX/share/git-core/templates"\n'
             'export GIT_EXEC_PATH="$PREFIX/libexec/git-core"\n'
             'export PAGER="cat"\n'
+            f"{extra}"
             f'exec "$PREFIX/bin/{bname}" "$@"\n'
         )
         with open(bridge, "w", encoding="utf-8") as f:

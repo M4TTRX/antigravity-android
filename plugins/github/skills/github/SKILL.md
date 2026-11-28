@@ -29,15 +29,20 @@ Token. Do not ask the user to paste their token into chat.
 ## Selecting an Account (`AGY_ACCOUNT`)
 
 - **Default account:** Run `gh` or `git` directly; Antigravity automatically
-  injects `GH_TOKEN` and `GITHUB_TOKEN` for the default connected account.
-- **Specific account:** Prefix the command with `AGY_ACCOUNT=<account>`, where
-  `<account>` is the account **name** returned by `list_plugin_accounts` (not
-  its human label):
+  injects `GH_TOKEN` and `GITHUB_TOKEN` (and configures `agy-git-credential`
+  for HTTPS `github.com` remotes on Android) for the default connected account.
+- **Specific account:** Prefix the command with `AGY_ACCOUNT=<account>`. On
+  desktop, pass the account **name** returned by `list_plugin_accounts`; on
+  Android, `agy-plugin-env` accepts the account name (`account-2`), numeric ID
+  (`2`), resolved GitHub username, or user-assigned label (`work`):
   ```bash
   # Example: user asked to use their "work" account whose account name is account-2
   AGY_ACCOUNT=account-2 gh api user --jq .login
   AGY_ACCOUNT=account-2 gh pr list --repo org/repo
+  AGY_ACCOUNT=work git push
   ```
+- Explicit `GH_TOKEN` / `GITHUB_TOKEN` values set in the environment are always
+  preserved and never overwritten by `agy-plugin-env`.
 - Never run `gh auth login` or inspect environment variables to print `GH_TOKEN`
   or `GITHUB_TOKEN`.
 

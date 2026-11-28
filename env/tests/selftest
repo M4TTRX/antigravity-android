@@ -472,6 +472,112 @@ PY
     rm -rf "$SYN_TMP"
 fi
 
+# ---- Android plugin-env bridge (GH_TOKEN / GITHUB_TOKEN + AGY_ACCOUNT + git credential) ----
+if command -v python3 >/dev/null 2>&1 && [ -f "$SELF/../overlay/bin/agy-plugin-env" ]; then
+    PE_TMP="$(mktemp -d)"
+    PE_HOME="$PE_TMP/home"
+    PE_PREFIX="$PE_TMP/usr"
+    mkdir -p "$PE_HOME/.config/antigravity" "$PE_HOME/.gemini/config/plugins/github" \
+             "$PE_PREFIX/bin" "$PE_PREFIX/etc/profile.d"
+    ln -sf "$(command -v python3)" "$PE_PREFIX/bin/python3"
+    cp "$SELF/../overlay/bin/agy-plugin-env" "$PE_PREFIX/bin/agy-plugin-env"
+    cp "$SELF/../overlay/bin/agy-git-credential" "$PE_PREFIX/bin/agy-git-credential"
+    cp "$SELF/../overlay/etc/profile.d/05-plugin-env.sh" "$PE_PREFIX/etc/profile.d/05-plugin-env.sh"
+    chmod 755 "$PE_PREFIX/bin/agy-plugin-env" "$PE_PREFIX/bin/agy-git-credential"
+    cp "$SELF/../../plugins/github/auth.json" "$PE_HOME/.gemini/config/plugins/github/auth.json"
+    printf 'uactive0000000001\n' > "$PE_HOME/.config/antigravity/credential-user-scope"
+    cat > "$PE_HOME/.config/antigravity/plugin-secrets.json" <<'EOF'
+{
+  "uother00000000000/apikey:579d39f8525a22cf@1": "tok_wrong_user_000",
+  "uother00000000000/apikey:579d39f8525a22cf_ACCOUNTS": "[\"1\"]",
+  "uactive0000000001/apikey:579d39f8525a22cf@1": "tok_personal_111",
+  "uactive0000000001/apikey:579d39f8525a22cf@1_IDENTITY": "alice",
+  "uactive0000000001/apikey:579d39f8525a22cf@1_LABEL": "personal",
+  "uactive0000000001/apikey:579d39f8525a22cf@2": "tok_work_222",
+  "uactive0000000001/apikey:579d39f8525a22cf@2_IDENTITY": "bob-corp",
+  "uactive0000000001/apikey:579d39f8525a22cf@2_LABEL": "work",
+  "uactive0000000001/apikey:579d39f8525a22cf_ACCOUNTS": "[\"1\",\"2\"]"
+}
+EOF
+    cat > "$PE_PREFIX/bin/gh" <<'EOF'
+#!/system/bin/sh
+printf '%s|%s' "${GH_TOKEN:-}" "${GITHUB_TOKEN:-}"
+EOF
+    chmod 755 "$PE_PREFIX/bin/gh"
+    PE_PATH="$PE_PREFIX/bin:$PATH"
+    PE_LD="${LD_LIBRARY_PATH:-}"
+
+    # 1. Default account via 05-plugin-env.sh
+    got_def="$(env -i PATH="$PE_PATH" LD_LIBRARY_PATH="$PE_LD" HOME="$PE_HOME" PREFIX="$PE_PREFIX" \
+        bash -c '. "$PREFIX/etc/profile.d/05-plugin-env.sh"; printf "%s|%s|%s" "${GH_TOKEN:-}" "${GITHUB_TOKEN:-}" "${GIT_CONFIG_KEY_0:-}"')"
+    if [ "$got_def" = "tok_personal_111|tok_personal_111|credential.https://github.com.helper" ]; then
+        ok "agy-plugin-env injects default GitHub account and git credential config"
+    else
+        bad "agy-plugin-env injects default GitHub account ($got_def)"
+    fi
+
+    # 2. AGY_ACCOUNT=<name> (account-2)
+    got_name="$(env -i PATH="$PE_PATH" LD_LIBRARY_PATH="$PE_LD" HOME="$PE_HOME" PREFIX="$PE_PREFIX" AGY_ACCOUNT="account-2" \
+        bash -c '. "$PREFIX/etc/profile.d/05-plugin-env.sh"; printf "%s|%s" "${GH_TOKEN:-}" "${GITHUB_TOKEN:-}"')"
+    if [ "$got_name" = "tok_work_222|tok_work_222" ]; then
+        ok "agy-plugin-env respects AGY_ACCOUNT=<name> (account-2)"
+    else
+        bad "agy-plugin-env respects AGY_ACCOUNT=<name> ($got_name)"
+    fi
+
+    # 3. AGY_ACCOUNT=<label> (work) & inline gh() override without polluting outer shell
+    got_lbl="$(env -i PATH="$PE_PATH" LD_LIBRARY_PATH="$PE_LD" HOME="$PE_HOME" PREFIX="$PE_PREFIX" \
+        bash -c '. "$PREFIX/etc/profile.d/05-plugin-env.sh"; inner="$(AGY_ACCOUNT=work gh)"; printf "%s::%s" "$inner" "${GH_TOKEN:-}"')"
+    if [ "$got_lbl" = "tok_work_222|tok_work_222::tok_personal_111" ]; then
+        ok "agy-plugin-env respects inline AGY_ACCOUNT=<label> without polluting parent shell"
+    else
+        bad "agy-plugin-env respects inline AGY_ACCOUNT=<label> ($got_lbl)"
+    fi
+
+    # 4. AGY_ACCOUNT=<identity> (bob-corp)
+    got_ident="$(env -i PATH="$PE_PATH" LD_LIBRARY_PATH="$PE_LD" HOME="$PE_HOME" PREFIX="$PE_PREFIX" AGY_ACCOUNT="bob-corp" \
+        "$PE_PREFIX/bin/python3" -B "$PE_PREFIX/bin/agy-plugin-env" exec -- "$PE_PREFIX/bin/gh")"
+    if [ "$got_ident" = "tok_work_222|tok_work_222" ]; then
+        ok "agy-plugin-env exec respects AGY_ACCOUNT=<identity>"
+    else
+        bad "agy-plugin-env exec respects AGY_ACCOUNT=<identity> ($got_ident)"
+    fi
+
+    # 5. Unknown AGY_ACCOUNT must not leak default account token
+    got_unk="$(env -i PATH="$PE_PATH" LD_LIBRARY_PATH="$PE_LD" HOME="$PE_HOME" PREFIX="$PE_PREFIX" \
+        bash -c '. "$PREFIX/etc/profile.d/05-plugin-env.sh"; AGY_ACCOUNT=nonexistent gh')"
+    if [ "$got_unk" = "|" ]; then
+        ok "agy-plugin-env clears auto-injected token for unknown AGY_ACCOUNT"
+    else
+        bad "agy-plugin-env clears auto-injected token for unknown AGY_ACCOUNT ($got_unk)"
+    fi
+
+    # 6. Explicit GH_TOKEN override must always be preserved
+    got_ovr="$(env -i PATH="$PE_PATH" LD_LIBRARY_PATH="$PE_LD" HOME="$PE_HOME" PREFIX="$PE_PREFIX" \
+        GH_TOKEN="explicit_user_tok" AGY_ACCOUNT="work" \
+        bash -c '. "$PREFIX/etc/profile.d/05-plugin-env.sh"; printf "%s" "${GH_TOKEN:-}"')"
+    if [ "$got_ovr" = "explicit_user_tok" ]; then
+        ok "agy-plugin-env preserves explicit GH_TOKEN override"
+    else
+        bad "agy-plugin-env preserves explicit GH_TOKEN override ($got_ovr)"
+    fi
+
+    # 7. agy-git-credential returns token for github.com and ignores non-GitHub hosts
+    got_gc="$(printf 'protocol=https\nhost=github.com\n\n' | \
+        env -i PATH="$PE_PATH" LD_LIBRARY_PATH="$PE_LD" HOME="$PE_HOME" PREFIX="$PE_PREFIX" AGY_ACCOUNT="work" \
+        "$PE_PREFIX/bin/agy-git-credential" get | tr '\n' ' ')"
+    got_gc_other="$(printf 'protocol=https\nhost=example.com\n\n' | \
+        env -i PATH="$PE_PATH" LD_LIBRARY_PATH="$PE_LD" HOME="$PE_HOME" PREFIX="$PE_PREFIX" \
+        "$PE_PREFIX/bin/agy-git-credential" get)"
+    if [ "$got_gc" = "username=x-access-token password=tok_work_222 " ] && [ -z "$got_gc_other" ]; then
+        ok "agy-git-credential authenticates github.com and ignores non-GitHub hosts"
+    else
+        bad "agy-git-credential behavior ($got_gc / $got_gc_other)"
+    fi
+
+    rm -rf "$PE_TMP"
+fi
+
 rm -rf "$(dirname "$PREFIX")"
 printf '== failures: %s ==\n' "$fail"
 [ "$fail" = 0 ]

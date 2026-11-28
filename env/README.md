@@ -25,7 +25,9 @@ env/
 │   ├── bin/                  # System CLI scripts & utilities
 │   │   ├── agy-daemon        # Background scheduler/watcher (fcntl.flock on daemon.lock)
 │   │   ├── agy-fix-paths     # Shebang & path normalizer for pip/npm global scripts
+│   │   ├── agy-git-credential # Git HTTPS credential helper for GitHub plugin tokens
 │   │   ├── agy-notify        # Android status notification helper
+│   │   ├── agy-plugin-env    # Android plugin CLI env bridge (GH_TOKEN/GITHUB_TOKEN + AGY_ACCOUNT)
 │   │   ├── agy-root          # Root wrapper (uid=0) for KernelSU/bakaSU/Magisk/APatch (-mm)
 │   │   ├── agy-sys           # Root diagnostics, Doze/OOM protection, pm, and logcat helper
 │   │   ├── agy-upgrade       # Safe environment upgrade, backup, and migration CLI
@@ -36,7 +38,7 @@ env/
 │   ├── etc/                  # Default configuration files
 │   │   ├── antigravity/      # Global agent rules
 │   │   ├── pkg/repo.conf     # Package mirror list (packages-cf/termux/bfsu, tuna last fallback)
-│   │   ├── profile.d/        # Shell startup hooks (00-env.sh)
+│   │   ├── profile.d/        # Shell startup hooks (00-env.sh, 05-plugin-env.sh)
 │   │   ├── tls/              # CA bundle cert.pem and openssl.cnf
 │   │   ├── hosts             # Loopback hosts table
 │   │   ├── motd              # Terminal banner
@@ -125,7 +127,8 @@ Extracted by `com.agy.install.EnvInstaller`:
 3. **Selective `runtime/bin` Bridge Generation & Fallback Replacement [RESOLVED]:** `pkg` generates clean Bionic bridges (`unset LD_PRELOAD`) only for binaries installed by the current package rather than rescanning all of `$PREFIX/bin/*`, overwriting `# AGY fallback` shims while preserving non-fallback bridges.
 4. **Seed Packages (`seed-packages.txt`):** `env/seed-packages.txt` declares `nodejs-lts` (powering built-in Node.js sidecars such as Swarm); `env/build.sh` copies it into `dist/env/` and `make_manifest.py` hashes it into `manifest.json`'s `seedPackages` field.
 5. **`agy-daemon` Locking, Adaptive Sleep & Log Rotation [RESOLVED]:** Uses persistent `fcntl.flock` on `daemon.lock` with PID verification, eliminates duplicate lines in `daemon.log`, rotates `daemon.log` at 512 KB, caches `tasks.json` by `stat` (`st_mtime_ns`/`st_size`), and adapts loop sleep up to 30 s when idle.
-6. **Remaining Backlog:** Unify `liblse_compat` into `env/build.sh all` and consider sharing prefix-rewrite specs across Java/Python/Bash.
+6. **Android Plugin CLI Credential Bridge (`agy-plugin-env` & `agy-git-credential`) [RESOLVED]:** Because Android cannot run desktop Linux `bwrap` terminal sandboxes (`enableTerminalSandbox: false`), `language_server` skips `sandboxproxy.CLIEnvForRules`. `05-plugin-env.sh` (loaded via `/etc/profile` and `BASH_ENV` from `ShellBridgeInstaller` / `pkg` bridges), `agy-plugin-env`, and `agy-git-credential` inject `GH_TOKEN`/`GITHUB_TOKEN` and GitHub HTTPS Git credentials from `plugin-secrets.json` while honoring `AGY_ACCOUNT` (account name, ID, identity, or label) and preserving explicit `GH_TOKEN` overrides.
+7. **Remaining Backlog:** Unify `liblse_compat` into `env/build.sh all` and consider sharing prefix-rewrite specs across Java/Python/Bash.
 
 ---
 

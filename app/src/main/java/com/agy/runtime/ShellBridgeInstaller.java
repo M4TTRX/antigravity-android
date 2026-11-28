@@ -35,7 +35,7 @@ public final class ShellBridgeInstaller {
     /** Records which prefix the bulk bridges were generated for. Bump when the
      *  bridge script format changes so a warm launch regenerates them once. */
     private static final String BRIDGE_MARKER = ".agy-bridges";
-    private static final int BRIDGE_FORMAT = 6;
+    private static final int BRIDGE_FORMAT = 7;
 
     private static final String[] PRIVILEGE_SHIMS = {
             "rish", "su", "sudo", "agy-root", "agy-sys"
@@ -314,6 +314,31 @@ public final class ShellBridgeInstaller {
         sb.append("export GIT_TEMPLATE_DIR=\"$PREFIX/share/git-core/templates\"\n");
         sb.append("export GIT_EXEC_PATH=\"$PREFIX/libexec/git-core\"\n");
         sb.append("export PAGER=\"cat\"\n");
+        if ("bash".equals(target) || "sh".equals(target)) {
+            sb.append("if [ -z \"${BASH_ENV:-}\" ] && [ -r \"$PREFIX/etc/profile.d/05-plugin-env.sh\" ]; then\n");
+            sb.append("  export BASH_ENV=\"$PREFIX/etc/profile.d/05-plugin-env.sh\"\n");
+            sb.append("fi\n");
+            sb.append("if [ -z \"${GIT_CONFIG_COUNT:-}\" ] && [ -x \"$PREFIX/bin/agy-git-credential\" ]; then\n");
+            sb.append("  export GIT_CONFIG_COUNT=1\n");
+            sb.append("  export GIT_CONFIG_KEY_0=\"credential.https://github.com.helper\"\n");
+            sb.append("  export GIT_CONFIG_VALUE_0=\"$PREFIX/bin/agy-git-credential\"\n");
+            sb.append("fi\n");
+        } else if ("gh".equals(target) || "git".equals(target)) {
+            if ("git".equals(target)) {
+                sb.append("if [ -z \"${GIT_CONFIG_COUNT:-}\" ] && [ -x \"$PREFIX/bin/agy-git-credential\" ]; then\n");
+                sb.append("  export GIT_CONFIG_COUNT=1\n");
+                sb.append("  export GIT_CONFIG_KEY_0=\"credential.https://github.com.helper\"\n");
+                sb.append("  export GIT_CONFIG_VALUE_0=\"$PREFIX/bin/agy-git-credential\"\n");
+                sb.append("fi\n");
+            }
+            sb.append("_agy_secrets=\"${AGY_PLUGIN_SECRETS_FILE:-${XDG_CONFIG_HOME:-${HOME:-$(dirname \"$PREFIX\")}/.config}/antigravity/plugin-secrets.json}\"\n");
+            sb.append("if [ -x \"$PREFIX/bin/").append(target).append("\" ] && [ -r \"$_agy_secrets\" ] && [ -x \"$PREFIX/bin/python3\" ] && [ -f \"$PREFIX/bin/agy-plugin-env\" ]; then\n");
+            sb.append("  if [ -z \"${GH_TOKEN:-}\" ] && [ -z \"${GITHUB_TOKEN:-}\" ] || [ -n \"${AGY_ACCOUNT:-}\" ]; then\n");
+            sb.append("    exec \"$PREFIX/bin/python3\" -B \"$PREFIX/bin/agy-plugin-env\" exec -- \"$PREFIX/bin/").append(target).append("\" \"$@\"\n");
+            sb.append("  fi\n");
+            sb.append("fi\n");
+            sb.append("unset _agy_secrets\n");
+        }
         sb.append("if [ -x \"$PREFIX/bin/").append(target).append("\" ]; then\n");
         sb.append("  exec \"$PREFIX/bin/").append(target).append("\" \"$@\"\n");
         sb.append("else\n");
