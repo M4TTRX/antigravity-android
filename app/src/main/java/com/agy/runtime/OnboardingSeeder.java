@@ -4,14 +4,19 @@ import android.content.Context;
 import android.util.Log;
 
 import com.agy.util.AtomicFileWriter;
+import com.agy.util.IoUtil;
+import com.agy.util.Sha256;
 
+import java.io.ByteArrayInputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
+import java.nio.charset.Charset;
 
 /**
  * Materializes a fully-onboarded state before the core starts, so the Welcome
- * wizard is skipped. Idempotent and non-destructive: only writes when the
- * target is absent (or a zero-byte stub).
+ * wizard is skipped. Idempotent and non-destructive: preserves user edits to
+ * {@code AGENTS.md} while updating untouched defaults when the bundled seed changes.
  */
 public final class OnboardingSeeder {
 
@@ -30,8 +35,9 @@ public final class OnboardingSeeder {
             seedStateFile(appContext, "antigravity_state.pbtxt",
                     new File(appData, "antigravity_state.pbtxt"));
 
-            // Seed default agent rules (AGENTS.md) into ~/.gemini/config/AGENTS.md,
-            // refreshing whenever APP_VERSION_CODE changes so app updates ship updated rules.
+            // Seed default agent rules (AGENTS.md) into ~/.gemini/config/AGENTS.md.
+            // Uses a content-hash stamp (<version>:<sha256>) so untouched defaults update
+            // whenever the bundled seed changes while user-edited AGENTS.md files stay intact.
             File configDir = projects.getParentFile();
             if (configDir != null && (configDir.isDirectory() || configDir.mkdirs())) {
                 seedVersionedFile(appContext, "AGENTS.md",
@@ -83,25 +89,64 @@ public final class OnboardingSeeder {
 
     private static void seedVersionedFile(Context appContext, String assetName, File target, File stamp)
             throws Exception {
-        String currentVersion = String.valueOf(com.agy.BuildConfig.APP_VERSION_CODE);
-        String stampedVersion = "";
-        if (stamp.isFile()) {
-            try (java.io.FileInputStream fis = new java.io.FileInputStream(stamp)) {
-                stampedVersion = com.agy.util.IoUtil.readAll(fis, "UTF-8").trim();
-            } catch (Exception ignored) {
-            }
+        byte[] assetBytes;
+        try (InputStream in = appContext.getAssets().open(
+                RuntimePaths.SEED_ASSET + "/" + assetName)) {
+            assetBytes = IoUtil.readAllBytes(in);
         }
-        if (target.isFile() && target.length() > 0 && currentVersion.equals(stampedVersion)) {
+        String assetContent = new String(assetBytes, Charset.forName("UTF-8"));
+        String assetHash = Sha256.of(new ByteArrayInputStream(assetBytes));
+        String currentVersion = String.valueOf(com.agy.BuildConfig.APP_VERSION_CODE);
+        String newStamp = currentVersion + ":" + assetHash;
+        String lastSeededHash = parseSeededHash(stamp);
+        File defaultCopy = new File(target.getParentFile(), target.getName() + ".default");
+
+        if (!target.isFile() || target.length() == 0) {
+            AtomicFileWriter.writeText(target, assetContent);
+            IoUtil.deleteQuietly(defaultCopy);
+            AtomicFileWriter.writeText(stamp, newStamp + "\n");
+            Log.i(TAG, "seeded missing default (" + currentVersion + "): " + target);
+            return;
+        }
+
+        String targetHash = Sha256.of(target);
+        if (targetHash.equals(assetHash)) {
+            IoUtil.deleteQuietly(defaultCopy);
+            if (!assetHash.equals(lastSeededHash)) {
+                AtomicFileWriter.writeText(stamp, newStamp + "\n");
+            }
             Log.i(TAG, "versioned seed up to date (" + currentVersion + "): " + target);
             return;
         }
-        try (InputStream in = appContext.getAssets().open(
-                RuntimePaths.SEED_ASSET + "/" + assetName)) {
-            String content = com.agy.util.IoUtil.readAll(in, "UTF-8");
-            AtomicFileWriter.writeText(target, content);
+
+        if (!lastSeededHash.isEmpty() && targetHash.equals(lastSeededHash)) {
+            AtomicFileWriter.writeText(target, assetContent);
+            IoUtil.deleteQuietly(defaultCopy);
+            AtomicFileWriter.writeText(stamp, newStamp + "\n");
+            Log.i(TAG, "updated untouched seed (" + currentVersion + "): " + target);
+            return;
         }
-        AtomicFileWriter.writeText(stamp, currentVersion + "\n");
-        Log.i(TAG, "updated versioned seed (" + currentVersion + "): " + target);
+
+        // User customized AGENTS.md (or legacy install without a recorded seed hash):
+        // preserve target untouched and expose the latest bundled default alongside it.
+        if (!defaultCopy.isFile() || !assetHash.equals(Sha256.of(defaultCopy))) {
+            AtomicFileWriter.writeText(defaultCopy, assetContent);
+        }
+        Log.i(TAG, "preserved customized " + target.getName()
+                + "; wrote latest default to " + defaultCopy.getName());
+    }
+
+    private static String parseSeededHash(File stamp) {
+        if (!stamp.isFile()) {
+            return "";
+        }
+        try (FileInputStream fis = new FileInputStream(stamp)) {
+            String raw = IoUtil.readAll(fis, "UTF-8").trim();
+            int colon = raw.indexOf(':');
+            return colon >= 0 ? raw.substring(colon + 1).trim() : "";
+        } catch (Exception ignored) {
+            return "";
+        }
     }
 
     private static void seedStateFile(Context appContext, String assetName, File target)
