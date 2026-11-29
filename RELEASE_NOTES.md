@@ -1,3 +1,19 @@
+# Antigravity for Android v2.36.0.4 (Antigravity Core 2.36.0)
+
+## Release Packages
+
+| Package | Application ID | Runtime Port | Description |
+| :--- | :--- | :--- | :--- |
+| **`antigravity.apk`** | `com.agy` | 45157 | Standard production release with original Google account checks. |
+| **`antigravity-region-bypass.apk`** | `com.agy` | 45157 | Region-bypass edition with account eligibility check bypass. |
+| **`SHA256SUMS.txt`** | — | — | Cryptographic SHA-256 checksums for verification. |
+
+## Changes & Fixes (v2.36.0.4)
+
+* **Chat Composer UI Cleanup:** Removed the `swarm_pane_chip` quick-open button from the chat composer toolbar to avoid truncating the model selector on narrow mobile screens and keep Swarm UI access in upstream's conversation pills, Plugins menu, and side-panel toggle.
+
+---
+
 # Antigravity for Android v2.36.0.3 (Antigravity Core 2.36.0)
 
 ## Release Packages

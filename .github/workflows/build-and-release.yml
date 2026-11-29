@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag (e.g. v2.36.0.3)'
+        description: 'Release Tag (e.g. v2.36.0.4)'
         required: false
-        default: 'v2.36.0.3'
+        default: 'v2.36.0.4'
       draft:
         description: 'Create Draft Release'
         type: boolean
@@ -151,14 +151,14 @@ jobs:
 
             ---
 
-            ### What's New in v2.36.0.3 (Antigravity 2.36.0)
+            ### What's New in v2.36.0.4 (Antigravity 2.36.0)
 
-            * **Swarm, Node Bridge & Hive WebView Fixes:** Added dynamic `node` Bionic bridge (`BRIDGE_FORMAT = 8`), background `nodejs-lts` auto-seeding, post-startup `builtin/plugins/swarm` sync, Swarm Hive WebView GPU/flicker fixes, and a compact Swarm quick-open composer chip.
+            * **Swarm, Node Bridge & Hive WebView Fixes:** Added dynamic `node` Bionic bridge (`BRIDGE_FORMAT = 8`), background `nodejs-lts` auto-seeding, post-startup `builtin/plugins/swarm` sync, and Swarm Hive WebView GPU/flicker fixes (removed the Swarm composer chip to keep the mobile chat bar uncluttered).
             * **Plugin OAuth, Google Chooser & Local GitHub Device Flow:** Fixed plugin OAuth `redirect_uri_mismatch` (`PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT`), enforced `prompt=select_account` on Google OAuth URLs, bundled multi-account `GitHub (Local)` with 1-tap RFC 8628 Device Flow login, and added `agy-plugin-env` / `agy-git-credential` injection across `bash`, `sh -c`, `gh`, and `git` bridges (`AGY_ACCOUNT`).
             * **Background Stream Continuity & Notifications:** Kept WebView streams draining when backgrounded (`RENDERER_PRIORITY_IMPORTANT`), reset stalled `Stream*` RPCs on `agy:host-resume`, wired `window.nativeNotifications` + conversation deep-linking, and added an active-work-gated background reply watcher.
             * **Step-by-Step Back, Mobile UX & Safe Folder Cleanup:** Added step-by-step Android Back + long-press `mobile-back-to-home` support, Plugins mobile Flexbox/CSS fixes, and optional unchecked-by-default local project folder deletion (`ProjectFolderDeleter`).
             * **Manifest Cleanup:** Removed unused Shizuku manifest queries/permission/`V3_SUPPORT` metadata while preserving `rish` CLI support.
-            * **External Antigravity Versioning (`2.36.0.3`):** Uses `<CORE_VERSION>.<APP_REV>` (`versionCode=2360003`) with `UpdateChecker` preview and `OnboardingSeeder` `AGENTS.md` auto-refresh.
+            * **External Antigravity Versioning (`2.36.0.4`):** Uses `<CORE_VERSION>.<APP_REV>` (`versionCode=2360004`) with `UpdateChecker` preview and `OnboardingSeeder` `AGENTS.md` auto-refresh.
 
             ### Foundation Highlights
 
@@ -169,4 +169,4 @@ jobs:
             ---
 
             > [!NOTE]
-            > **Seamless Upgrades:** Built with the consistent embedded signing keystore (`APP_VERSION_CODE=2360003`). You can install this update directly over previous v2.x/v3.x releases without uninstalling or losing local projects.
+            > **Seamless Upgrades:** Built with the consistent embedded signing keystore (`APP_VERSION_CODE=2360004`). You can install this update directly over previous v2.x/v3.x releases without uninstalling or losing local projects.
