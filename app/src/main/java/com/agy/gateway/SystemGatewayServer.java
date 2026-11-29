@@ -187,7 +187,12 @@ public final class SystemGatewayServer {
                 JSONObject req = !bodyStr.isEmpty() ? new JSONObject(bodyStr) : new JSONObject();
                 String cmd = req.optString("command", "");
                 JSONObject payload = req.optJSONObject("payload");
-                responseJson = dispatcher.dispatch(cmd, payload);
+                com.agy.core.WakeLockHolder.getShared().acquireRef(context, "gateway");
+                try {
+                    responseJson = dispatcher.dispatch(cmd, payload);
+                } finally {
+                    com.agy.core.WakeLockHolder.getShared().releaseRef("gateway");
+                }
             } else {
                 statusCode = 404;
                 statusReason = "Not Found";

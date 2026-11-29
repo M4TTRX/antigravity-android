@@ -196,6 +196,28 @@ public final class AndroidBridge {
         return MainActivity.isInForeground();
     }
 
+    /** Renews the CoreServerService partial wake lock lease for an active JS/agent operation. */
+    @JavascriptInterface
+    public void acquireWakeLease(String token, long durationMs) {
+        if (!matchesNativeBridgeToken(token)) {
+            return;
+        }
+        com.agy.core.WakeLockHolder.getShared().renewLease(appContext, durationMs);
+    }
+
+    /** Marks whether an agent turn is actively running from the Web UI (bounded by service lifetime). */
+    @JavascriptInterface
+    public void setAgentTurnActive(String token, boolean active) {
+        if (!matchesNativeBridgeToken(token)) {
+            return;
+        }
+        com.agy.core.WakeLockHolder holder = com.agy.core.WakeLockHolder.getShared();
+        holder.setTagHeld(appContext, "js_agent_turn", active);
+        if (active) {
+            holder.renewLease(appContext, com.agy.core.WakeLockHolder.ACTIVITY_LEASE_MS);
+        }
+    }
+
     /** Opens Android's per-app notification settings screen. */
     @JavascriptInterface
     public void openNotificationSettings(String token) {

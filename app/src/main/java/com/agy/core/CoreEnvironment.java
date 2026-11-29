@@ -177,7 +177,7 @@ public final class CoreEnvironment {
                 gogc = "85";
             } else if (totalMb < 7500L) {
                 memLimit = "1024MiB";
-                gogc = "100";
+                gogc = "65";
             } else {
                 memLimit = "1536MiB";
                 gogc = "100";

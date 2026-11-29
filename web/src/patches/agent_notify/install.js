@@ -347,6 +347,11 @@ if (!global.__AG_AGENT_NOTIFY_INSTALLED__) {
     var bgPollTimer = null;
     var replyObserver = null;
     var observedTarget = null;
+    var hasDomMutation = false;
+    var wasActivelyWorking = false;
+    var lastExtractedNode = null;
+    var lastExtractedRawText = null;
+    var lastExtractedCleanText = '';
 
     function normalizeText(str) {
       return String(str || '').replace(/\s+/g, ' ').trim();
@@ -512,8 +517,19 @@ if (!global.__AG_AGENT_NOTIFY_INSTALLED__) {
       return '';
     }
 
+    function clearExtractCache() {
+      lastExtractedNode = null;
+      lastExtractedRawText = null;
+      lastExtractedCleanText = '';
+    }
+
     function extractCleanText(node) {
       if (!node) return '';
+      var rawText = typeof node.textContent === 'string' ? node.textContent : null;
+      if (rawText !== null && node === lastExtractedNode && rawText === lastExtractedRawText) {
+        return lastExtractedCleanText;
+      }
+      var clean = '';
       try {
         if (typeof node.cloneNode === 'function') {
           var clone = node.cloneNode(true);
@@ -525,10 +541,19 @@ if (!global.__AG_AGENT_NOTIFY_INSTALLED__) {
               }
             }
           }
-          return normalizeText(clone.textContent);
+          clean = normalizeText(clone.textContent);
+        } else {
+          clean = normalizeText(node.innerText || node.textContent || '');
         }
-      } catch (ignored) {}
-      return normalizeText(node.innerText || node.textContent || '');
+      } catch (ignored) {
+        clean = normalizeText(node.innerText || node.textContent || '');
+      }
+      if (rawText !== null) {
+        lastExtractedNode = node;
+        lastExtractedRawText = rawText;
+        lastExtractedCleanText = clean;
+      }
+      return clean;
     }
 
     function isIgnoredStatusOnly(text) {
@@ -636,15 +661,23 @@ if (!global.__AG_AGENT_NOTIFY_INSTALLED__) {
       observedTarget = null;
     }
 
+    function onReplyObserved() {
+      hasDomMutation = true;
+      scheduleReplyCheck();
+    }
+
     function attachObserver(target) {
       if (typeof MutationObserver !== 'function') return;
-      var node = target || (typeof document !== 'undefined' ? (document.body || document.documentElement) : null);
-      if (!node || node === observedTarget) return;
+      if (!target) {
+        detachObserver();
+        return;
+      }
+      if (target === observedTarget) return;
       detachObserver();
       try {
-        replyObserver = new MutationObserver(scheduleReplyCheck);
-        replyObserver.observe(node, { childList: true, subtree: true, characterData: true });
-        observedTarget = node;
+        replyObserver = new MutationObserver(onReplyObserved);
+        replyObserver.observe(target, { childList: true, subtree: true, characterData: true });
+        observedTarget = target;
       } catch (ignored) {
         replyObserver = null;
         observedTarget = null;
@@ -656,6 +689,9 @@ if (!global.__AG_AGENT_NOTIFY_INSTALLED__) {
       bgConvId = '';
       baselineFingerprint = '';
       baselineText = '';
+      hasDomMutation = false;
+      wasActivelyWorking = false;
+      clearExtractCache();
       clearPendingReply();
       detachObserver();
       if (throttleTimer !== null && typeof clearTimeout === 'function') {
@@ -733,26 +769,45 @@ if (!global.__AG_AGENT_NOTIFY_INSTALLED__) {
         return;
       }
       var viewEl = getConversationView();
-      if (viewEl && viewEl !== observedTarget) {
+      if (!viewEl) {
+        detachObserver();
+        clearExtractCache();
+        clearPendingReply();
+        hasDomMutation = false;
+        wasActivelyWorking = false;
+        return;
+      }
+      if (viewEl !== observedTarget) {
         attachObserver(viewEl);
+        hasDomMutation = true;
       }
       var convId = getActiveConversationId(viewEl);
       var convKey = convId || '__active__';
       if (convId !== bgConvId) {
         bgConvId = convId;
+        clearExtractCache();
         var switchedSnap = readLatestAssistantReply(viewEl);
         baselineFingerprint = switchedSnap.fingerprint;
         baselineText = switchedSnap.text;
+        hasDomMutation = false;
+        wasActivelyWorking = false;
         clearPendingReply();
         return;
       }
+      var observerActive = (typeof MutationObserver === 'function' && observedTarget === viewEl);
+      if (observerActive && !hasDomMutation && !wasActivelyWorking && !pendingFingerprint) {
+        return;
+      }
+      hasDomMutation = false;
       // Never settle or notify while agent is actively generating/working.
       if (isAgentActivelyWorking(viewEl)) {
+        wasActivelyWorking = true;
         if (pendingFingerprint || settleTimer !== null) {
           clearPendingReply();
         }
         return;
       }
+      wasActivelyWorking = false;
       var snap = readLatestAssistantReply(viewEl);
       if (!snap.text || snap.fingerprint === baselineFingerprint || snap.text === baselineText) {
         if (pendingFingerprint) {

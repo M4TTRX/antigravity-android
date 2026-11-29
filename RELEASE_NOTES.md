@@ -1,3 +1,27 @@
+# Antigravity for Android v2.36.0.5 (Antigravity Core 2.36.0)
+
+## Release Packages
+
+| Package | Application ID | Runtime Port | Description |
+| :--- | :--- | :--- | :--- |
+| **`antigravity.apk`** | `com.agy` | 45157 | Standard production release with original Google account checks. |
+| **`antigravity-region-bypass.apk`** | `com.agy` | 45157 | Region-bypass edition with account eligibility check bypass. |
+| **`SHA256SUMS.txt`** | — | — | Cryptographic SHA-256 checksums for verification. |
+
+## Changes & Fixes (v2.36.0.5)
+
+### 1. Conversation Scroll & Web UI Performance
+* **GPU & Containment Fixes (`web_optimizations`):** Corrected scroll container selectors to `[data-testid="autoscroll-viewport"]`, `[data-testid="conversation-view"]`, and `[data-step-list]`; removed conflicting `content-visibility: auto` from already-virtualized `.agy-sidebar-row` items; isolated turn layout/style (`contain: layout style`) without clipping floating badges; removed full-viewport scroll `mask-image` alpha passes; and eliminated `.home-greeting-frosted` mobile backdrop blurs with solid theme fallbacks.
+* **Upstream Scroll Patches (`patch_main.py`):** Hoisted `CustomMarkdown` (`pR`) static CSS and RTL `:has(...)` rules once into `<head>`, cached `[data-turn-content="latest"]` lookups with a distant-scroll fast path in `IIb()`, reduced upward pagination batches (`8..15` steps, `150 ms` throttle), coalesced scroll-button updates via `requestAnimationFrame`, and coordinated `cEb`/`cQ` `overflowAnchor` restoration.
+* **Scoped Patch Observers:** Scoped `touch_model_menu` (`[data-markdown-root]`, `[data-step-list]`), `github_device_auth`, `project_delete_folder`, and `agent_notify` observers off chat streaming and added extract-text caching to cut DOM/CPU churn.
+
+### 2. Android Host, WakeLock, RAM & Build Pipeline
+* **Lease-Based CPU WakeLock (`WakeLockHolder`):** Replaced the unconditional 24/7 `agy::core` partial wake lock with ref-counted holds (`ui_foreground`, `gateway`, `js_agent_turn`) and bounded OS-enforced activity/RPC leases (`10 min` hard safety cap) so active background turns stay alive while idle battery drain drops.
+* **Memory & Warm-Start Cleanups:** Tuned Go GC (`GOGC=65` in the `5500–7500 MiB` RAM tier while keeping `--enable_sidecars` enabled at `>= 5.5 GB`), guarded `WebViewFactory` `requestFocus` with `!v.hasFocus()`, added a bounded `(path, length, lastModified)` LRU cache in `LocalAssetServer`, stamped warm-launch `patchBashBinary` and `syncBuiltinPlugins`, deduplicated `RootResilience`, and added an `indexOf` pre-filter in `SensitiveDataRedactor`.
+* **On-Device Build Safety (`build_apk.sh`):** Prevented Android Bionic `clang` from overwriting the prebuilt glibc `liblse_compat.so` during on-device APK builds, and restored the glibc-linked `liblse_compat.so`.
+
+---
+
 # Antigravity for Android v2.36.0.4 (Antigravity Core 2.36.0)
 
 ## Release Packages

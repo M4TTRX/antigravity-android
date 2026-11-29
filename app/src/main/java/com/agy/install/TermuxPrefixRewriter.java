@@ -44,6 +44,17 @@ public final class TermuxPrefixRewriter {
         if (bashFile == null || !bashFile.isFile()) {
             return;
         }
+        File marker = resolveBashPatchMarker(bashFile);
+        String currentStamp = bashFile.length() + ":" + bashFile.lastModified();
+        if (marker != null && marker.isFile()) {
+            try {
+                String existing = IoUtil.readAll(new FileInputStream(marker), "UTF-8").trim();
+                if (currentStamp.equals(existing)) {
+                    return;
+                }
+            } catch (Exception ignored) {
+            }
+        }
         try {
             byte[] full;
             try (InputStream in = new FileInputStream(bashFile)) {
@@ -75,9 +86,26 @@ public final class TermuxPrefixRewriter {
                 bashFile.setExecutable(true, false);
                 Log.i(TAG, "successfully patched hardcoded profile paths in bash binary: " + bashFile);
             }
+            if (marker != null) {
+                String updatedStamp = bashFile.length() + ":" + bashFile.lastModified();
+                try {
+                    AtomicFileWriter.writeText(marker, updatedStamp + "\n");
+                } catch (Exception ignored) {
+                }
+            }
         } catch (Throwable t) {
             Log.w(TAG, "cannot patch bash binary " + bashFile + ": " + t.getMessage());
         }
+    }
+
+    /** Stores the bash patch stamp in the prefix root so ShellBridgeInstaller never bridges it. */
+    private static File resolveBashPatchMarker(File bashFile) {
+        File parent = bashFile.getParentFile();
+        if (parent == null) {
+            return null;
+        }
+        File prefixDir = "bin".equals(parent.getName()) ? parent.getParentFile() : parent;
+        return prefixDir != null ? new File(prefixDir, ".agy-bash-patched") : null;
     }
 
     private static int indexOf(byte[] source, byte[] target) {

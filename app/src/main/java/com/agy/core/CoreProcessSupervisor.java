@@ -233,6 +233,7 @@ public final class CoreProcessSupervisor {
                 String readyStatus = "core ready on 127.0.0.1:" + port;
                 Log.i(TAG, readyStatus);
                 CoreLogWriter.writeLine(log, readyStatus);
+                WakeLockHolder.getShared().endBootLease(appContext);
                 com.agy.shell.RootResilience.applyProtectionAsync(appContext, null, 500L);
                 return true;
             }
@@ -252,6 +253,8 @@ public final class CoreProcessSupervisor {
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(in))) {
             String line;
             while ((line = reader.readLine()) != null) {
+                WakeLockHolder.getShared().renewLeaseThrottled(
+                        appContext, WakeLockHolder.ACTIVITY_LEASE_MS, 5000L);
                 String safeLine = SensitiveDataRedactor.redactLine(line);
                 if (stderr) {
                     Log.w(TAG, "[stderr] " + safeLine);

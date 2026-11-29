@@ -815,8 +815,15 @@ if (!global.__AG_GITHUB_DEVICE_AUTH_INSTALLED__) {
       var target = document.body || document.documentElement;
       if (target) {
         var obs = new MutationObserver(function (mutations) {
+          if (typeof document.querySelector === 'function' && !document.querySelector('section[aria-label="Accounts"]')) {
+            return;
+          }
           for (var i = 0; i < mutations.length; i++) {
-            if (!isInsideOurUi(mutations[i].target)) {
+            var mutTarget = mutations[i].target;
+            if (mutTarget && typeof mutTarget.closest === 'function' && mutTarget.closest('[data-testid="conversation-view"]')) {
+              continue;
+            }
+            if (!isInsideOurUi(mutTarget)) {
               scheduleScan();
               return;
             }

@@ -73,17 +73,17 @@ function installGpu(doc) {
     if (!doc.querySelector('style[data-agy="gpu-acceleration"]')) {
       var gpu = doc.createElement('style');
       gpu.setAttribute('data-agy', 'gpu-acceleration');
-      // Promote ONLY the real scroll containers with contain: layout style paint /
-      // content-visibility for smooth scrolling on mid-range mobile GPUs.
+      // Scope touch/overscroll rules to actual chat scroll containers and isolate turn layout.
       gpu.textContent =
-        'main, [data-testid="chat-container"], .scrollable {' +
+        '[data-testid="autoscroll-viewport"], [data-testid="conversation-view"], [data-step-list] {' +
         ' -webkit-overflow-scrolling: touch;' +
         ' overscroll-behavior-y: contain;' +
         ' touch-action: pan-y pinch-zoom; }' +
-        '[role="listitem"], .message-row, .artifact-viewer, .agy-sidebar-row {' +
-        ' contain: layout style paint;' +
-        ' content-visibility: auto;' +
-        ' contain-intrinsic-size: auto 120px; }' +
+        '[data-testid="autoscroll-viewport"] {' +
+        ' -webkit-mask-image: none !important;' +
+        ' mask-image: none !important; }' +
+        '[data-turn-content], [data-testid="agent-response"], [data-testid="user-message"] {' +
+        ' contain: layout style; }' +
         '*{ -webkit-tap-highlight-color: transparent; }' +
         /* Container-responsive Flexbox fixes for Plugin Accounts & MCP error rows:
          * Upstream uses flex-wrap + min-w-0 flex-1 (flex-basis: 0%) next to fixed-width
@@ -101,12 +101,16 @@ function installGpu(doc) {
         /* Eliminate expensive full-screen backdrop blur passes on mid-range mobile GPUs */
         '@media (max-width: 768px), (pointer: coarse) {' +
         ' .surface-glass, .agy-fastpick.surface-glass, .quick-input-widget.surface-glass,' +
-        ' .surface-composer > .surface-composer-card, [class*="backdrop-blur"] {' +
+        ' .surface-composer > .surface-composer-card, .home-greeting-title.home-greeting-frosted,' +
+        ' .dark .home-greeting-title.home-greeting-frosted, [class*="backdrop-blur"] {' +
         '   -webkit-backdrop-filter: none !important;' +
         '   backdrop-filter: none !important; }' +
         ' body[data-agy-theme] .surface-glass,' +
         ' body[data-agy-theme] .agy-fastpick.surface-glass,' +
-        ' body[data-agy-theme] .quick-input-widget.surface-glass {' +
+        ' body[data-agy-theme] .quick-input-widget.surface-glass,' +
+        ' body[data-agy-theme] .surface-composer > .surface-composer-card,' +
+        ' .home-greeting-title.home-greeting-frosted,' +
+        ' .dark .home-greeting-title.home-greeting-frosted {' +
         '   background-color: var(--card, #18181b) !important; }' +
         '}' +
         /* Mobile Customizations & Plugin / Sidecar UI Optimizations */

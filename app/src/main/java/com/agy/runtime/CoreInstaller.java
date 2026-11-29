@@ -116,10 +116,12 @@ public final class CoreInstaller {
                     continue;
                 }
                 if (isBuiltinPluginOverride(name)) {
-                    AssetUnpacker.copyTree(
-                            ctx.getAssets(), assetPath, new File(builtinPluginsDir, name));
-                    Log.i(TAG, "synced builtin plugin override into "
-                            + new File(builtinPluginsDir, name));
+                    File destPlugin = new File(builtinPluginsDir, name);
+                    if (!isBuiltinOverrideUpToDate(rm, builtinPluginsDir, name, destPlugin, apkVersionToken)) {
+                        AssetUnpacker.copyTree(ctx.getAssets(), assetPath, destPlugin);
+                        writeBuiltinOverrideStamp(rm, builtinPluginsDir, name, apkVersionToken);
+                        Log.i(TAG, "synced builtin plugin override into " + destPlugin);
+                    }
                 } else {
                     deleteStaleBuiltinPluginDir(
                             builtinPluginsDir, new File(builtinPluginsDir, name));
@@ -142,6 +144,46 @@ public final class CoreInstaller {
 
     private static boolean isBuiltinPluginOverride(String pluginName) {
         return "swarm".equals(pluginName);
+    }
+
+    private static boolean isBuiltinOverrideUpToDate(RuntimeManager rm, File builtinPluginsDir,
+                                                     String pluginName, File destPlugin,
+                                                     String apkVersionToken) {
+        if (!new File(destPlugin, "plugin.json").isFile()) {
+            return false;
+        }
+        File stampFile = new File(builtinPluginsDir, "." + pluginName + "_synced_version");
+        if (!stampFile.isFile()) {
+            return false;
+        }
+        String expected = builtinOverrideStamp(rm, apkVersionToken);
+        try (java.io.InputStream in = new java.io.FileInputStream(stampFile)) {
+            String actual = com.agy.util.IoUtil.readAll(in, "UTF-8").trim();
+            return expected.equals(actual);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static void writeBuiltinOverrideStamp(RuntimeManager rm, File builtinPluginsDir,
+                                                  String pluginName, String apkVersionToken) {
+        writeMarker(builtinPluginsDir, "." + pluginName + "_synced_version",
+                builtinOverrideStamp(rm, apkVersionToken));
+    }
+
+    private static String builtinOverrideStamp(RuntimeManager rm, String apkVersionToken) {
+        String coreChecksum = "none";
+        File checksumFile = new File(rm.getAppDataDir(), "builtin/.checksum");
+        if (checksumFile.isFile()) {
+            try (java.io.InputStream in = new java.io.FileInputStream(checksumFile)) {
+                String raw = com.agy.util.IoUtil.readAll(in, "UTF-8").trim();
+                if (!raw.isEmpty()) {
+                    coreChecksum = raw;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return (apkVersionToken != null ? apkVersionToken : "") + ":" + coreChecksum;
     }
 
     private static String getApkVersionToken(Context ctx) {

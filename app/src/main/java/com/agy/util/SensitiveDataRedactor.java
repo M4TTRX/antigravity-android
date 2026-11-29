@@ -53,14 +53,50 @@ public final class SensitiveDataRedactor {
         if (line == null || line.isEmpty()) {
             return line;
         }
-        Matcher urls = URL.matcher(line);
-        StringBuffer output = new StringBuffer();
-        while (urls.find()) {
-            urls.appendReplacement(output, Matcher.quoteReplacement(safeUrl(urls.group())));
+        String result = line;
+        if (result.contains("://")) {
+            Matcher urls = URL.matcher(result);
+            if (urls.find()) {
+                StringBuffer output = new StringBuffer();
+                do {
+                    urls.appendReplacement(output, Matcher.quoteReplacement(safeUrl(urls.group())));
+                } while (urls.find());
+                urls.appendTail(output);
+                result = output.toString();
+            }
         }
-        urls.appendTail(output);
-        String redacted = SECRET_FIELD.matcher(output.toString()).replaceAll("$1<redacted>");
-        redacted = SENSITIVE_HEADER.matcher(redacted).replaceAll("$1<redacted>");
-        return BEARER.matcher(redacted).replaceAll("$1<redacted>");
+        boolean hasDelimiter = result.indexOf(':') >= 0 || result.indexOf('=') >= 0;
+        if (hasDelimiter && hasSecretFieldHint(result)) {
+            result = SECRET_FIELD.matcher(result).replaceAll("$1<redacted>");
+        }
+        if (hasDelimiter && (containsIgnoreCase(result, "authorization")
+                || containsIgnoreCase(result, "cookie"))) {
+            result = SENSITIVE_HEADER.matcher(result).replaceAll("$1<redacted>");
+        }
+        if (containsIgnoreCase(result, "bearer")) {
+            result = BEARER.matcher(result).replaceAll("$1<redacted>");
+        }
+        return result;
+    }
+
+    private static boolean hasSecretFieldHint(String s) {
+        return containsIgnoreCase(s, "token")
+                || containsIgnoreCase(s, "secret")
+                || containsIgnoreCase(s, "code")
+                || containsIgnoreCase(s, "verifier")
+                || containsIgnoreCase(s, "state")
+                || containsIgnoreCase(s, "pass")
+                || containsIgnoreCase(s, "key");
+    }
+
+    private static boolean containsIgnoreCase(String haystack, String needle) {
+        int nLen = needle.length();
+        int limit = haystack.length() - nLen;
+        for (int i = 0; i <= limit; i++) {
+            if (haystack.regionMatches(true, i, needle, 0, nLen)) {
+                return true;
+            }
+        }
+        return false;
     }
 }

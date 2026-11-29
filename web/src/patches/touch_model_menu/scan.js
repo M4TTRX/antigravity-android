@@ -35,7 +35,7 @@ function onMutations(mutations) {
     var added = m.addedNodes;
     if (!added || added.length === 0) continue;
     var target = m.target;
-    if (target && target.closest && target.closest('.prose, pre, code')) {
+    if (target && target.closest && target.closest('[data-markdown-root], [data-step-list], pre, code')) {
       continue;
     }
     for (var j = 0; j < added.length; j++) {

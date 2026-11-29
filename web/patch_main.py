@@ -108,6 +108,18 @@ def patch_main(file_path):
             return False
         modified = True
 
+    content, changed_pr = hoist_pr_markdown_styles(content)
+    if changed_pr:
+        modified = True
+
+    content, changed_iib = optimize_scroll_distance(content)
+    if changed_iib:
+        modified = True
+
+    content, changed_pag = optimize_pagination_and_scroll_anchor(content)
+    if changed_pag:
+        modified = True
+
     if modified:
         with open(file_path, "w", encoding="utf-8") as f:
             f.write(content)
@@ -462,6 +474,401 @@ def inject_account_switcher(content):
     )
 
     print("[web-patch] Successfully patched Account Switcher into Settings -> Accounts and Account")
+    return content, True
+
+
+def _split_top_level_args(expr):
+    args = []
+    buf = []
+    depth = 0
+    in_str = False
+    quote_ch = ""
+    escaped = False
+    for ch in expr:
+        if in_str:
+            buf.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote_ch:
+                in_str = False
+            continue
+        if ch in ('"', "'"):
+            in_str = True
+            quote_ch = ch
+            buf.append(ch)
+        elif ch in "([{":
+            depth += 1
+            buf.append(ch)
+        elif ch in ")]}":
+            if depth > 0:
+                depth -= 1
+            buf.append(ch)
+        elif ch == "," and depth == 0:
+            args.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip()
+    if tail:
+        args.append(tail)
+    return args
+
+
+def _find_call_end(text, open_paren_idx):
+    depth = 0
+    in_str = False
+    quote_ch = ""
+    escaped = False
+    for i in range(open_paren_idx, len(text)):
+        ch = text[i]
+        if in_str:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote_ch:
+                in_str = False
+            continue
+        if ch in ('"', "'"):
+            in_str = True
+            quote_ch = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def hoist_pr_markdown_styles(content):
+    if "_agPrCss" in content or 'data-agy="pr-markdown-styles"' in content:
+        print("[web-patch] pR markdown styles already hoisted")
+        return content, False
+
+    cm_idx = content.find('.displayName="CustomMarkdown"')
+    if cm_idx == -1:
+        print("[web-patch] warning: CustomMarkdown anchor not found; skipping pR style hoist", file=sys.stderr)
+        return content, False
+
+    win_start = max(0, cm_idx - 14000)
+    win = content[win_start:cm_idx]
+
+    md_rel = win.find('["data-markdown-root"]:""')
+    if md_rel == -1:
+        print("[web-patch] warning: data-markdown-root anchor not found in CustomMarkdown", file=sys.stderr)
+        return content, False
+
+    comp_matches = list(re.finditer(r'var ([A-Za-z0-9_$]+)=([A-Za-z0-9_$]+)\.memo\(', win[:md_rel]))
+    if not comp_matches:
+        print("[web-patch] warning: CustomMarkdown component declaration not found", file=sys.stderr)
+        return content, False
+    decl_m = comp_matches[-1]
+    decl_start = decl_m.start()
+
+    style_m = re.search(r'([A-Za-z0-9_$]+)\.createElement\("style",null,', win[md_rel:])
+    if not style_m:
+        print("[web-patch] warning: CustomMarkdown style element not found", file=sys.stderr)
+        return content, False
+    create_start = md_rel + style_m.start()
+    open_paren = md_rel + style_m.start() + len(style_m.group(1)) + len(".createElement")
+    close_paren = _find_call_end(win, open_paren)
+    if close_paren == -1:
+        print("[web-patch] warning: CustomMarkdown style call closing paren not found", file=sys.stderr)
+        return content, False
+
+    args_str = win[md_rel + style_m.end():close_paren]
+    args = _split_top_level_args(args_str)
+    static_args = []
+    cond_var = None
+    divider_expr = None
+    for idx, arg in enumerate(args):
+        if arg.startswith('"') and arg.endswith('"') and len(arg) >= 2:
+            static_args.append(arg)
+        elif idx == len(args) - 1:
+            cond_m = re.fullmatch(r'([A-Za-z0-9_$]+)&&("(?:[^"\\]|\\.)*")', arg)
+            if not cond_m:
+                print("[web-patch] warning: unexpected CustomMarkdown trailing style arg", file=sys.stderr)
+                return content, False
+            cond_var, divider_expr = cond_m.groups()
+        else:
+            print("[web-patch] warning: unexpected CustomMarkdown static style arg", file=sys.stderr)
+            return content, False
+
+    if not static_args:
+        return content, False
+
+    static_expr = "+".join(static_args)
+    divider_block = ""
+    call_arg = "!1"
+    if cond_var and divider_expr:
+        call_arg = f"!!{cond_var}"
+        divider_block = (
+            'if(j&&!_agPrD){_agPrD=!0;'
+            'if(!h.querySelector(\'style[data-agy="pr-markdown-divider-styles"]\')){'
+            'var d=document.createElement("style");'
+            'd.setAttribute("data-agy","pr-markdown-divider-styles");'
+            f'd.textContent={divider_expr};'
+            'h.appendChild(d)}}'
+        )
+
+    helper = (
+        'var _agPrS=!1,_agPrD=!1;'
+        'function _agPrCss(j){'
+        'if(typeof document==="undefined")return;'
+        'var h=document.head||document.documentElement;'
+        'if(!h)return;'
+        'if(!_agPrS){_agPrS=!0;'
+        'if(!h.querySelector(\'style[data-agy="pr-markdown-styles"]\')){'
+        'var s=document.createElement("style");'
+        's.setAttribute("data-agy","pr-markdown-styles");'
+        f's.textContent={static_expr};'
+        'h.appendChild(s)}}'
+        f'{divider_block}}}'
+    )
+
+    new_win = (
+        win[:decl_start]
+        + helper
+        + win[decl_start:create_start]
+        + f"(_agPrCss({call_arg}),null)"
+        + win[close_paren + 1:]
+    )
+    content = content[:win_start] + new_win + content[cm_idx:]
+    print("[web-patch] Hoisted CustomMarkdown (pR) static CSS into document.head")
+    return content, True
+
+
+def optimize_scroll_distance(content):
+    if "_agLatestTurn" in content:
+        print("[web-patch] IIb scroll distance optimization already present")
+        return content, False
+
+    anchor = "'[data-turn-content=\"latest\"]'"
+    idx = content.find(anchor)
+    if idx == -1:
+        print("[web-patch] warning: IIb anchor not found; skipping scroll distance optimization", file=sys.stderr)
+        return content, False
+
+    win_start = max(0, idx - 180)
+    win_end = min(len(content), idx + 260)
+    win = content[win_start:win_end]
+
+    iib_m = re.search(
+        r'function ([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)\)\{'
+        r'var ([A-Za-z0-9_$]+)=typeof \2\.querySelector==="function"\?\2\.querySelector\(\'\[data-turn-content="latest"\]\'\):null;'
+        r'return \3\?\(\3=\3\.getBoundingClientRect\(\)\.bottom,\2=\2\.getBoundingClientRect\(\)\.bottom,\3-\2\):'
+        r'\2\.scrollHeight-\2\.clientHeight-\2\.scrollTop\}',
+        win,
+    )
+    if not iib_m:
+        print("[web-patch] warning: IIb function pattern not matched", file=sys.stderr)
+        return content, False
+
+    fn_name, a_var, b_var = iib_m.groups()
+    replacement = (
+        'var _agLatestTurn=typeof WeakMap==="function"?new WeakMap:null;'
+        f'function {fn_name}({a_var}){{'
+        f'var _raw={a_var}.scrollHeight-{a_var}.clientHeight-{a_var}.scrollTop;'
+        f'if(_raw>Math.max(2000,{a_var}.clientHeight*2))return _raw;'
+        f'var {b_var}=_agLatestTurn?_agLatestTurn.get({a_var}):null;'
+        f'if(!{b_var}||(typeof {b_var}.isConnected==="boolean"&&!{b_var}.isConnected)||'
+        f'(typeof {b_var}.getAttribute==="function"&&{b_var}.getAttribute("data-turn-content")!=="latest")||'
+        f'(typeof {a_var}.contains==="function"&&!{a_var}.contains({b_var}))){{'
+        f'{b_var}=typeof {a_var}.querySelector==="function"?{a_var}.querySelector(\'[data-turn-content="latest"]\'):null;'
+        f'if(_agLatestTurn){{if({b_var})_agLatestTurn.set({a_var},{b_var});else _agLatestTurn.delete({a_var})}}}}'
+        f'return {b_var}?({b_var}={b_var}.getBoundingClientRect().bottom,{a_var}={a_var}.getBoundingClientRect().bottom,{b_var}-{a_var}):_raw}}'
+    )
+    new_win = win[:iib_m.start()] + replacement + win[iib_m.end():]
+    content = content[:win_start] + new_win + content[win_end:]
+    print(f"[web-patch] Optimized {fn_name}() latest-turn lookup & distant scroll fast-path")
+    return content, True
+
+
+def optimize_pagination_and_scroll_anchor(content):
+    changed = False
+
+    # 1. Reduce upward pagination batch size (Imb) so upward scrolling doesn't mount 50 turns at once.
+    imb_new = "expansion:{minBatchSize:8,multiplier:.35,maxBatchSize:15},timing:{throttleMs:150,"
+    imb_old = "expansion:{minBatchSize:15,multiplier:.5,maxBatchSize:50},timing:{throttleMs:100,"
+    if imb_new in content:
+        print("[web-patch] Pagination batch sizes already tuned")
+    elif imb_old in content:
+        content = content.replace(imb_old, imb_new, 1)
+        print("[web-patch] Tuned upward pagination batch size (8..15 steps, 150ms throttle)")
+        changed = True
+    else:
+        print("[web-patch] warning: Imb pagination config not found", file=sys.stderr)
+
+    # 2. Coordinate cEb ($P) scrollTop restoration with cQ overflowAnchor & rAF-coalesced button updates.
+    if "_agRestoreAnchor" in content:
+        print("[web-patch] Scroll anchor coordination & cQ rAF coalescing already present")
+        return content, changed
+
+    anc_idx = content.find("getSnapshotBeforeUpdate(")
+    while anc_idx != -1 and "anchorKey" not in content[anc_idx:anc_idx + 120]:
+        anc_idx = content.find("getSnapshotBeforeUpdate(", anc_idx + 1)
+    if anc_idx == -1:
+        print("[web-patch] warning: cEb getSnapshotBeforeUpdate anchor not found", file=sys.stderr)
+        return content, changed
+
+    win_start = max(0, anc_idx - 1200)
+    win_end = min(len(content), anc_idx + 5200)
+    win = content[win_start:win_end]
+
+    beb_m = re.search(
+        r'const ([A-Za-z0-9_$]+)=new WeakMap;\s*'
+        r'function ([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+),([A-Za-z0-9_$]+)\)\{\s*'
+        r'return performance\.now\(\)-\4\.markedAt<=250&&Math\.abs\(\3\.scrollTop-\4\.targetTop\)<=2\}\s*'
+        r'function ([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)\)\{\s*'
+        r'var ([A-Za-z0-9_$]+)=\1\.get\(\6\);\s*'
+        r'if\(!\7\)return!1;\s*'
+        r'if\(\2\(\6,\7\)\)return queueMicrotask\(\(\)=>\{\1\.get\(\6\)===\7&&\1\.delete\(\6\)\}\),!0;\s*'
+        r'\1\.delete\(\6\);return!1\}',
+        win,
+    )
+    if not beb_m:
+        print("[web-patch] warning: $P/aEb/bEb block not matched", file=sys.stderr)
+        return content, changed
+
+    p_map, aeb_fn, a1_v, b1_v, beb_fn, a2_v, b2_v = beb_m.groups()
+    beb_replacement = (
+        f'const {p_map}=new WeakMap,_agRestoreAnchor=new WeakMap;'
+        f'function {aeb_fn}({a1_v},{b1_v}){{return performance.now()-{b1_v}.markedAt<=250&&Math.abs({a1_v}.scrollTop-{b1_v}.targetTop)<=2}}'
+        f'function {beb_fn}({a2_v}){{var {b2_v}={p_map}.get({a2_v});if(!{b2_v})return!1;'
+        f'if({aeb_fn}({a2_v},{b2_v}))return queueMicrotask(()=>{{if({p_map}.get({a2_v})==={b2_v}){{{p_map}.delete({a2_v});_agRestoreAnchor.get({a2_v})?.()}}}}),!0;'
+        f'{p_map}.delete({a2_v});_agRestoreAnchor.get({a2_v})?.();return!1}}'
+    )
+    win = win[:beb_m.start()] + beb_replacement + win[beb_m.end():]
+
+    # Patch cEb lifecycle methods so native overflow-anchor pauses during $P restoration.
+    unmount_m = re.search(
+        rf'componentWillUnmount\(\)\{{\s*var ([A-Za-z0-9_$]+)=this\.props\.viewportRef\.current;\s*\1&&{re.escape(p_map)}\.delete\(\1\);\s*([A-Za-z0-9_$]+)\(this\)\}}',
+        win,
+    )
+    snap_m = re.search(
+        r'getSnapshotBeforeUpdate\(([A-Za-z0-9_$]+)\)\{\s*var ([A-Za-z0-9_$]+)=this\.props,[A-Za-z0-9_$]+=\2\.anchorKey,[^;]+,([A-Za-z0-9_$]+)=\2\.viewportRef\.current;\s*'
+        r'if\(\1\.anchorKey===[A-Za-z0-9_$]+\)return null;\s*'
+        r'if\(\2\.disabled\|\|!\3\|\|[A-Za-z0-9_$]+\?\.\(\)\)return [A-Za-z0-9_$]+\(this\),null;',
+        win,
+    )
+    cdu_m = re.search(
+        rf'componentDidUpdate\(\s*([A-Za-z0-9_$]+)\s*,\s*([A-Za-z0-9_$]+)\s*,\s*([A-Za-z0-9_$]+)\s*\)\{{\s*'
+        rf'if\(\(\1=this\.props\.viewportRef\.current\)&&\3&&\3\.length!==0\)\{{'
+        rf'.*?{re.escape(p_map)}\.set\(\1,\{{targetTop:([A-Za-z0-9_$]+),markedAt:performance\.now\(\)\}}\).*?\}}\s*'
+        rf'render\(\)\{{return this\.props\.children\}}\}}',
+        win,
+        re.DOTALL,
+    )
+    if not unmount_m or not snap_m or not cdu_m:
+        print("[web-patch] warning: cEb lifecycle patterns not matched", file=sys.stderr)
+        return content, changed
+
+    # Patch cQ z() and scroll listener inside win.
+    cq_z_m = re.search(
+        r'var ([A-Za-z0-9_$]+)=\(0,([A-Za-z0-9_$]+)\.useCallback\)\(\(\)=>\{\s*'
+        r'var ([A-Za-z0-9_$]+)=([A-Za-z0-9_$]+)\.current;\s*'
+        r'\3&&\(\3\.style\.overflowAnchor=\s*([A-Za-z0-9_$]+)\.current&&!([A-Za-z0-9_$]+)\.current\?"none":"auto"\)\},\[\]\)',
+        win,
+    )
+    if not cq_z_m:
+        print("[web-patch] warning: cQ overflowAnchor callback not matched", file=sys.stderr)
+        return content, changed
+
+    z_fn, react_cb, d_z, m_ref, p_ref, y_ref = cq_z_m.groups()
+    cq_scroll_m = re.search(
+        rf'\{{var ([A-Za-z0-9_$]+)={re.escape(m_ref)}\.current;\s*if\(\1\)\{{\s*var ([A-Za-z0-9_$]+)=\(\)=>\{{\s*'
+        rf'var [A-Za-z0-9_$]+={re.escape(m_ref)}\.current;if\([A-Za-z0-9_$]+\)\{{.*?'
+        rf'{re.escape(z_fn)}\(\),[A-Za-z0-9_$]+\.current\?\.\({re.escape(p_ref)}\.current\)\);\s*'
+        rf'([A-Za-z0-9_$]+)\(([A-Za-z0-9_$]+)\);\s*'
+        rf'([A-Za-z0-9_$]+)\.current=\4;\s*([A-Za-z0-9_$]+)\.current=([A-Za-z0-9_$]+)\}}\}};\s*'
+        rf'\1\.addEventListener\("scroll",\2,\{{passive:!0\}}\);\s*'
+        rf'return\(\)=>\{{(\1\.removeEventListener\("scroll",\2\))\}}',
+        win[cq_z_m.end():],
+        re.DOTALL,
+    )
+    if not cq_scroll_m:
+        print("[web-patch] warning: cQ scroll listener not matched", file=sys.stderr)
+        return content, changed
+
+    # Apply replacements onto win carefully using unique substrings we just verified.
+    unmount_new = (
+        f'componentWillUnmount(){{clearTimeout(this._agAnchorTimer);this._agAnchorTimer=0;'
+        f'var {unmount_m.group(1)}=this.props.viewportRef.current;'
+        f'{unmount_m.group(1)}&&({p_map}.delete({unmount_m.group(1)}),_agRestoreAnchor.get({unmount_m.group(1)})?.());'
+        f'{unmount_m.group(2)}(this)}}'
+    )
+    win = win.replace(unmount_m.group(0), unmount_new, 1)
+
+    snap_new = snap_m.group(0) + f'{snap_m.group(3)}.style.overflowAnchor="none";'
+    win = win.replace(snap_m.group(0), snap_new, 1)
+
+    cdu_old = cdu_m.group(0)
+    cdu_a, cdu_b, cdu_c, cdu_h = cdu_m.groups()
+    cdu_head_m = re.match(
+        rf'componentDidUpdate\(\s*{re.escape(cdu_a)}\s*,\s*{re.escape(cdu_b)}\s*,\s*{re.escape(cdu_c)}\s*\)\{{\s*'
+        rf'if\(\({re.escape(cdu_a)}=this\.props\.viewportRef\.current\)&&{re.escape(cdu_c)}&&{re.escape(cdu_c)}\.length!==0\)\{{',
+        cdu_old,
+    )
+    cdu_set_old = f'{p_map}.set({cdu_a},{{targetTop:{cdu_h},markedAt:performance.now()}})'
+    cdu_set_new = f'(_agOk=!0,{p_map}.set({cdu_a},{{targetTop:{cdu_h},markedAt:performance.now()}}))'
+    cdu_end_m = re.search(r'\}\s*render\(\)\{return this\.props\.children\}\}$', cdu_old)
+    if not cdu_head_m or cdu_set_old not in cdu_old or not cdu_end_m:
+        print("[web-patch] warning: cEb componentDidUpdate splice mismatch", file=sys.stderr)
+        return content, changed
+    cdu_head_new = f'componentDidUpdate({cdu_a},{cdu_b},{cdu_c}){{var _agOk=!1;if(({cdu_a}=this.props.viewportRef.current)&&{cdu_c}&&{cdu_c}.length!==0){{'
+    cdu_end_new = (
+        f'clearTimeout(this._agAnchorTimer);this._agAnchorTimer=0;'
+        f'if({cdu_a}){{if(_agOk){{var _agVp={cdu_a};'
+        f'this._agAnchorTimer=setTimeout(()=>{{this._agAnchorTimer=0;var _p={p_map}.get(_agVp);'
+        f'_p&&!{aeb_fn}(_agVp,_p)&&{p_map}.delete(_agVp);_agRestoreAnchor.get(_agVp)?.()}},260)}}'
+        f'else if({cdu_c}!==null){{_agRestoreAnchor.get({cdu_a})?.()}}}}}}'
+        f'render(){{return this.props.children}}}}'
+    )
+    cdu_new = cdu_head_new + cdu_old[cdu_head_m.end():cdu_end_m.start()].replace(cdu_set_old, cdu_set_new, 1) + cdu_end_new
+    win = win.replace(cdu_old, cdu_new, 1)
+
+    cq_z_new = (
+        f'var {z_fn}=(0,{react_cb}.useCallback)(()=>{{'
+        f'var {d_z}={m_ref}.current;if({d_z}){{'
+        f'var _agOa={p_ref}.current&&!{y_ref}.current?"none":"auto",_agP;'
+        f'if(_agOa==="auto"&&(_agP={p_map}.get({d_z}))&&{aeb_fn}({d_z},_agP))return;'
+        f'{d_z}.style.overflowAnchor=_agOa}}}},[])'
+    )
+    win = win.replace(cq_z_m.group(0), cq_z_new, 1)
+
+    vp_d, e_fn, c_fn, j_var, q_ref, r_ref, i_var, cleanup_stmt = cq_scroll_m.groups()
+    scroll_old = cq_scroll_m.group(0)
+    scroll_hdr_m = re.match(
+        rf'\{{var {re.escape(vp_d)}={re.escape(m_ref)}\.current;\s*if\({re.escape(vp_d)}\)\{{\s*var {re.escape(e_fn)}=\(\)=>\{{',
+        scroll_old,
+    )
+    scroll_tail_m = re.search(
+        rf'{re.escape(c_fn)}\({re.escape(j_var)}\);\s*{re.escape(q_ref)}\.current={re.escape(j_var)};\s*{re.escape(r_ref)}\.current={re.escape(i_var)}\}}\}};\s*'
+        rf'{re.escape(vp_d)}\.addEventListener\("scroll",{re.escape(e_fn)},\{{passive:!0\}}\);\s*'
+        rf'return\(\)=>\{{{re.escape(cleanup_stmt)}\}}$',
+        scroll_old,
+    )
+    if not scroll_hdr_m or not scroll_tail_m:
+        print("[web-patch] warning: cQ scroll header/tail mismatch", file=sys.stderr)
+        return content, changed
+    scroll_hdr_new = f'{{var {vp_d}={m_ref}.current;if({vp_d}){{_agRestoreAnchor.set({vp_d},{z_fn});var _agRaf=0,_agFlush=()=>{{_agRaf=0;{c_fn}()}};var {e_fn}=()=>{{'
+    scroll_tail_new = (
+        f'if({p_ref}.current){{if(_agRaf&&typeof cancelAnimationFrame==="function"){{cancelAnimationFrame(_agRaf);_agRaf=0}}{c_fn}({j_var})}}'
+        f'else if(typeof requestAnimationFrame==="function"){{_agRaf||(_agRaf=requestAnimationFrame(_agFlush))}}'
+        f'else{{{c_fn}({j_var})}};{q_ref}.current={j_var};{r_ref}.current={i_var}}}}};'
+        f'{vp_d}.addEventListener("scroll",{e_fn},{{passive:!0}});'
+        f'return()=>{{_agRestoreAnchor.get({vp_d})==={z_fn}&&_agRestoreAnchor.delete({vp_d});'
+        f'_agRaf&&typeof cancelAnimationFrame==="function"&&cancelAnimationFrame(_agRaf);'
+        f'{cleanup_stmt}}}'
+    )
+    scroll_new = scroll_hdr_new + scroll_old[scroll_hdr_m.end():scroll_tail_m.start()] + scroll_tail_new
+    win = win.replace(scroll_old, scroll_new, 1)
+
+    content = content[:win_start] + win + content[win_end:]
+    print("[web-patch] Coordinated cEb/cQ overflowAnchor restoration & rAF-coalesced scroll button updates")
     return content, True
 
 if __name__ == "__main__":

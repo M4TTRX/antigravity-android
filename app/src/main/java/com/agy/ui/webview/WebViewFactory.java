@@ -35,11 +35,12 @@ public final class WebViewFactory {
         view.setVerticalScrollBarEnabled(false);
         view.setHorizontalScrollBarEnabled(false);
         view.addJavascriptInterface(bridge, "Android");
-        // Android WebView needs an explicit focus grant for the soft keyboard to show.
+        // Android WebView needs an explicit focus grant for the soft keyboard to show,
+        // but skip redundant focus traversal when the WebView already owns focus.
         view.setOnTouchListener(new View.OnTouchListener() {
             @Override
             public boolean onTouch(View v, MotionEvent event) {
-                if (event.getAction() == MotionEvent.ACTION_DOWN) {
+                if (event.getActionMasked() == MotionEvent.ACTION_DOWN && !v.hasFocus()) {
                     ((WebView) v).requestFocus(View.FOCUS_DOWN);
                 }
                 return false;

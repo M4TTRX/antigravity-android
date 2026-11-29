@@ -328,6 +328,7 @@ public class MainActivity extends Activity
                     return;
                 }
                 Log.w(TAG, "Recreating WebView after renderer termination (didCrash=" + didCrash + ")");
+                com.agy.core.WakeLockHolder.getShared().setTagHeld(MainActivity.this, "js_agent_turn", false);
                 pendingHostResume = false;
                 backgroundedAtMs = 0L;
                 wasStopped = false;
@@ -417,6 +418,8 @@ public class MainActivity extends Activity
         handler.removeCallbacks(dispatchPendingHostResume);
         handler.removeCallbacks(notifyWebViewNetworkOnline);
         handler.removeCallbacks(splashWatchdog);
+        com.agy.core.WakeLockHolder.getShared().setTagHeld(this, "ui_foreground", false);
+        com.agy.core.WakeLockHolder.getShared().setTagHeld(this, "js_agent_turn", false);
         if (splash != null) {
             splash.destroy();
         }
@@ -531,6 +534,9 @@ public class MainActivity extends Activity
         if (appLoaded && backgroundedAtMs == 0L) {
             backgroundedAtMs = SystemClock.elapsedRealtime();
         }
+        com.agy.core.WakeLockHolder.getShared().setTagHeld(this, "ui_foreground", false);
+        com.agy.core.WakeLockHolder.getShared().renewLease(
+                this, com.agy.core.WakeLockHolder.PAUSE_GRACE_LEASE_MS);
         notifyWebViewForegroundState(false);
         if (webViewHost != null) {
             AppLifecycle.pause(webViewHost.getWebView());
@@ -557,6 +563,7 @@ public class MainActivity extends Activity
         activityResumed = true;
         sInForeground = true;
         activeActivity = this;
+        com.agy.core.WakeLockHolder.getShared().setTagHeld(this, "ui_foreground", true);
         notifyWebViewForegroundState(true);
         if (webViewHost != null) {
             AppLifecycle.resume(webViewHost.getWebView());

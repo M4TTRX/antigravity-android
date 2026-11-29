@@ -106,11 +106,13 @@ rm -rf "$BUILD_DIR/gen" "$BUILD_DIR/res" "$BUILD_DIR/obj" "$BUILD_DIR/dex" "$BUI
        "$BUILD_DIR/unaligned.apk" "$BUILD_DIR/aligned.apk"
 mkdir -p "$BUILD_DIR/gen" "$BUILD_DIR/res" "$BUILD_DIR/obj" "$BUILD_DIR/dex" "$BUILD_DIR/staging" "$DIST_DIR"
 
-# Compile liblse_compat.so for ARMv8.0 GNU/Linux if cross-compiler or native compiler is available
+# Compile liblse_compat.so for ARMv8.0 GNU/Linux if a glibc compiler is available (never Bionic Android clang)
 if command -v aarch64-linux-gnu-gcc >/dev/null 2>&1; then
     echo "[*] Compiling liblse_compat.so targeting ARMv8.0-A GNU/Linux..."
     CC="aarch64-linux-gnu-gcc" bash "$PROJECT_ROOT/env/liblse_compat/build.sh"
-elif command -v clang >/dev/null 2>&1 && [ "$(uname -m)" = "aarch64" ]; then
+elif command -v clang >/dev/null 2>&1 && [ "$(uname -m)" = "aarch64" ] \
+    && [ "$(uname -o 2>/dev/null || true)" != "Android" ] \
+    && ! clang -dumpmachine 2>/dev/null | grep -qi android; then
     echo "[*] Compiling liblse_compat.so targeting ARMv8.0-A GNU/Linux..."
     bash "$PROJECT_ROOT/env/liblse_compat/build.sh"
 fi

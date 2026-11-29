@@ -581,8 +581,26 @@ if (!global.__AG_PROJECT_DELETE_FOLDER_INSTALLED__) {
       var target = document.body || document.documentElement;
       if (target) {
         try {
-          var observer = new MutationObserver(function () {
-            scheduleScan();
+          var dialogSelector = '[role="dialog"], [role="alertdialog"], .agy-dialog';
+          var observer = new MutationObserver(function (mutations) {
+            for (var i = 0; i < mutations.length; i++) {
+              var m = mutations[i];
+              var mutTarget = m.target;
+              if (mutTarget && typeof mutTarget.closest === 'function' && mutTarget.closest('[data-testid="conversation-view"]')) {
+                continue;
+              }
+              var added = m.addedNodes;
+              if (!added || added.length === 0) continue;
+              for (var j = 0; j < added.length; j++) {
+                var node = added[j];
+                if (!node || node.nodeType !== 1) continue;
+                if ((typeof node.matches === 'function' && node.matches(dialogSelector)) ||
+                    (typeof node.querySelector === 'function' && node.querySelector(dialogSelector))) {
+                  scheduleScan();
+                  return;
+                }
+              }
+            }
           });
           observer.observe(target, { childList: true, subtree: true });
         } catch (ignored) {}

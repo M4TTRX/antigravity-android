@@ -27,7 +27,7 @@ sequenceDiagram
         WV->>AssetServer: GET /generated/patches/web_optimizations.js
         AssetServer-->>WV: 200 OK (local files/web/ asset)
         WV->>AssetServer: GET /generated/main.js
-        AssetServer-->>WV: 200 OK (local ~9.5 MB bundle)
+        AssetServer-->>WV: 200 OK (local ~13 MB bundle)
     end
 
     Note over WV: Executes boot, patches & main.js
@@ -56,7 +56,7 @@ web/
 ├── src.manifest                  # Declarative build manifest for web/generated/**
 ├── patch_main.py                 # Upstream main.js patcher (Desktop Mode + Eza logo + bridge token)
 ├── index.html                    # Root HTML shell
-├── main.js                       # Pristine upstream React UI bundle (~9.9 MB)
+├── main.js                       # Pristine upstream React UI bundle (~13 MB)
 ├── jetbox.css                    # Custom controls & terminal styles
 ├── compiled_tailwind.css         # Pre-compiled Tailwind CSS bundle
 ├── prism_bundle.js               # PrismJS syntax highlighter (deferred)
@@ -112,17 +112,17 @@ web/
 | **`boot/custom-elements-guard.js`** | IIFE | ~514 B | Guards against duplicate CustomElement registration crashes. |
 | **`boot/theme-bootstrap.js`** | IIFE | ~1.3 KB | Applies `light`/`dark` class and `colorScheme` synchronously before first paint. |
 | **`bridge.core.js`** | IIFE | ~16 KB | Polyfills `window.process`, config, CSRF, endpoint discovery, and `fetch` retry/stream recovery. |
-| **`patches/web_optimizations.js`** | IIFE | ~9.3 KB | Disables 300 ms tap delay, tracks `visualViewport` (`--agy-vvh`), disables expensive mobile `backdrop-filter` blurs, isolates list layout (`content-visibility`), and applies container-responsive Flexbox & mobile Plugins/Accounts layout fixes. |
-| **`patches/touch_model_menu.js`** | IIFE | ~7.5 KB | Adapts hover-only Base UI model reasoning dropdowns to touch tap sequences with mutation-filtered observation (ignoring chat prose/code streaming). |
+| **`patches/web_optimizations.js`** | IIFE | ~9.3 KB | Disables 300 ms tap delay, tracks `visualViewport` (`--agy-vvh`), disables expensive mobile `backdrop-filter` blurs (`.surface-glass`, composer card, `.home-greeting-frosted`), strips `[data-testid="autoscroll-viewport"]` scroll `mask-image`, isolates chat turn layout (`contain: layout style`), and applies container-responsive Flexbox & mobile Plugins/Accounts layout fixes. |
+| **`patches/touch_model_menu.js`** | IIFE | ~7.5 KB | Adapts hover-only Base UI model reasoning dropdowns to touch tap sequences with mutation-filtered observation (ignoring `[data-markdown-root]`, `[data-step-list]`, `pre`, `code` streaming). |
 | **`patches/theme_sync.js`** | IIFE | ~4.8 KB | Observes `<html>`/`<body>` theme classes and forwards token-gated changes to `AndroidBridge`. |
-| **`patches/agent_notify.js`** | IIFE | ~6.9 KB | Implements `window.nativeNotifications` (`send`, `onClicked` with cold-start buffering, `openSystemPreferences`), syncs `document.hasFocus()` to host foreground state, and bridges background agent completion/reply/approval alerts (plus `window.Notification` fallback) to clickable Android notifications with conversation deep-linking. |
+| **`patches/agent_notify.js`** | IIFE | ~6.9 KB | Implements `window.nativeNotifications` (`send`, `onClicked` with cold-start buffering, `openSystemPreferences`), syncs `document.hasFocus()` to host foreground state, and bridges background agent completion/reply/approval alerts (using `[data-testid="conversation-view"]`-scoped observation, mutation-gated polling, and cached text extraction) to clickable Android notifications with conversation deep-linking. |
 | **`patches/clipboard_image_paste.js`** | IIFE | ~5.8 KB | Handles clipboard and IME (`commitContent`) image paste into the chat composer. |
 | **`patches/back_navigation.js`** | IIFE | ~18 KB | Exposes `window.__agHandleBack()` for step-by-step Android Back across Settings/Customizations overlays (ancestor z-index, Back/Close/Escape), in-layout back controls, renderer-initiated `window.history.back()` (`__TSR_index > 0`), breadcrumb fallback, and clean Home `'exit'` signaling; also intercepts short taps on `[data-testid="mobile-back-to-home"]` on nested sub-routes for 1-step back (long-press >= 450ms or top-level routes jump straight to Home `/`). |
-| **`patches/github_device_auth.js`** | IIFE | ~31 KB | Injects 1-tap direct GitHub browser login (OAuth 2.0 Device Flow via `AndroidBridge`) into the `GitHub (Local)` Accounts card for both initial sign-in and multi-account "Add account", preserving manual PAT paste. |
+| **`patches/github_device_auth.js`** | IIFE | ~31 KB | Injects 1-tap direct GitHub browser login (OAuth 2.0 Device Flow via `AndroidBridge`) into the `GitHub (Local)` Accounts card for both initial sign-in and multi-account "Add account", preserving manual PAT paste, while gating DOM scans to Accounts views outside chat streaming. |
 | **`patches/account_switcher.js`** | IIFE | ~16.7 KB | Renders Settings -> Accounts and Account -> Saved Accounts using native Settings primitives (`LU`/`PU`/`NU`/`OU`/`BI`/`Dgb`), auto-syncs logged-in accounts, and performs instant hot-swap switching. |
-| **`patches/project_delete_folder.js`** | IIFE | ~22 KB | Injects an optional, unchecked-by-default `"Also delete project folder from storage"` checkbox (with compact path preview and subtle danger styling when checked) into local Delete Project / Remove Workspace confirmation dialogs, invoking token-gated `Android.deleteProjectFolder(token, path)` on confirm while skipping remote/cloud and protected-root projects. |
+| **`patches/project_delete_folder.js`** | IIFE | ~22 KB | Injects an optional, unchecked-by-default `"Also delete project folder from storage"` checkbox (with compact path preview and subtle danger styling when checked) into local Delete Project / Remove Workspace confirmation dialogs (scanning only when dialog nodes are added outside chat turns), invoking token-gated `Android.deleteProjectFolder(token, path)` on confirm while skipping remote/cloud and protected-root projects. |
 | **`patches/startup_ready.js`** | IIFE | ~4.7 KB | Signals first meaningful DOM render (`onUiReady`) and captures fatal JS errors. |
-| **`main.js`** | Raw + Patch | ~9.5 MB | Production React bundle patched by `patch_main.py`. |
+| **`main.js`** | Raw + Patch | ~13 MB | Production React bundle patched by `patch_main.py`. |
 
 `build.sh` verifies every generated script with `node --check` when Node.js is available.
 
@@ -133,7 +133,10 @@ web/
 [`patch_main.py`](patch_main.py) idempotently updates `web/generated/main.js`:
 1. **Desktop Mode Toggle:** Injects `useState`/`useCallback` hooks in Appearance settings bound to `window.Android.isDesktopMode()` and token-gated `window.Android.setDesktopMode(token, v)`, inserting a Desktop Mode `Switch` under `{label:"Theme"}`. Also upgrades legacy unauthenticated `setDesktopMode(v)` calls in patched bundles to include `window.__AG_NATIVE_BRIDGE_TOKEN__`.
 2. **Account Switcher & Auto-Vault:** Registers the `Accounts` screen in Settings navigation, embeds `Saved Accounts` inside the `Account` screen (`GOb`), and hooks `getUserStatus` sync (`I_b`) to capture signed-in accounts automatically.
-3. **Monochrome `Eza` Logo:** Replaces hardcoded multicolor SVG fills with theme-aware `text-[#9AA0A6]` / `text-[#5F6368]` strokes.
+3. **Scroll & Markdown Performance (Phase 2):**
+   - Hoists `CustomMarkdown` (`pR`) static CSS blocks once into `document.head` (`style[data-agy="pr-markdown-styles"]`) and mounts `style[data-agy="pr-markdown-divider-styles"]` only when `ja` virtualized divider rules are needed, removing per-message `<style>` elements from `[data-markdown-root]`.
+   - Optimizes `IIb()` with a `WeakMap` cache for `[data-turn-content="latest"]` and a distant-scroll fast path (`raw > max(2000, 2 * clientHeight)`), and coalesces `cQ` scroll-to-bottom button checks via `requestAnimationFrame`.
+   - Tunes upward pagination batching (`Imb`: `minBatchSize: 8`, `multiplier: 0.35`, `maxBatchSize: 15`, `throttleMs: 150`) and coordinates `cEb` (`$P`) `scrollTop` restoration with `cQ`'s `overflowAnchor` toggle (`_agRestoreAnchor`).
 
 ---
 
