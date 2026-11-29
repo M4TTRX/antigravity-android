@@ -24,7 +24,7 @@ if [ -n "${PREFIX:-}" ]; then
     # (e.g. `AGY_ACCOUNT=account-2 gh api user` or `AGY_ACCOUNT=work git push`)
     # re-resolves credentials in a subshell without mutating the outer shell's token.
     gh() {
-        if [ -n "${AGY_ACCOUNT:-}" ] && [ "${AGY_ACCOUNT}" != "${_AGY_GH_TOKEN_ACCOUNT:-}" ] \
+        if [ "${AGY_ACCOUNT:-}" != "${_AGY_GH_TOKEN_ACCOUNT:-}" ] \
                 && [ -x "${PREFIX:-}/bin/python3" ] && [ -f "${PREFIX:-}/bin/agy-plugin-env" ]; then
             (
                 eval "$("$PREFIX/bin/python3" -B "$PREFIX/bin/agy-plugin-env" sh 2>/dev/null)" || true
@@ -36,7 +36,7 @@ if [ -n "${PREFIX:-}" ]; then
     }
 
     git() {
-        if [ -n "${AGY_ACCOUNT:-}" ] && [ "${AGY_ACCOUNT}" != "${_AGY_GH_TOKEN_ACCOUNT:-}" ] \
+        if [ "${AGY_ACCOUNT:-}" != "${_AGY_GH_TOKEN_ACCOUNT:-}" ] \
                 && [ -x "${PREFIX:-}/bin/python3" ] && [ -f "${PREFIX:-}/bin/agy-plugin-env" ]; then
             (
                 eval "$("$PREFIX/bin/python3" -B "$PREFIX/bin/agy-plugin-env" sh 2>/dev/null)" || true

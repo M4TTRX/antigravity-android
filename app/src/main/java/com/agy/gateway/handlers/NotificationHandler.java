@@ -154,7 +154,7 @@ public final class NotificationHandler {
                     ? ("agy_agent_" + safeConv)
                     : ((tag != null && !tag.trim().isEmpty()) ? tag.trim() : "agy_agent_event");
             int notifyId = (safeConv != null)
-                    ? (AGENT_NOTIFY_ID + 1 + (Math.abs(safeConv.hashCode()) % 10000))
+                    ? (AGENT_NOTIFY_ID + 1 + ((safeConv.hashCode() & 0x7fffffff) % 10000))
                     : AGENT_NOTIFY_ID;
             String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Antigravity";
             String safeMsg = (message != null && !message.trim().isEmpty()) ? message.trim() : "Agent update ready";

@@ -417,6 +417,11 @@ if (!global.__AG_BACK_NAVIGATION_INSTALLED__) {
     var btn = findMobileHomeBackTarget(e.target);
     if (!btn) return;
     var now = Date.now();
+    // Android WebView dispatches a compatibility mousedown after touchend;
+    // never let it overwrite an active pointer/touch press start timestamp.
+    if (e.type === 'mousedown' && mobileBackPressTarget === btn && mobileBackPressStartTs > 0) {
+      return;
+    }
     if (mobileBackPressTarget === btn && mobileBackPressStartTs > 0 && (now - mobileBackPressStartTs) < 50) {
       return;
     }

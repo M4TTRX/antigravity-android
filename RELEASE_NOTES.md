@@ -1,3 +1,30 @@
+# Antigravity for Android v2.36.0.3 (Antigravity Core 2.36.0)
+
+## Release Packages
+
+| Package | Application ID | Runtime Port | Description |
+| :--- | :--- | :--- | :--- |
+| **`antigravity.apk`** | `com.agy` | 45157 | Standard production release with original Google account checks. |
+| **`antigravity-region-bypass.apk`** | `com.agy` | 45157 | Region-bypass edition with account eligibility check bypass. |
+| **`SHA256SUMS.txt`** | — | — | Cryptographic SHA-256 checksums for verification. |
+
+## Changes & Fixes (v2.36.0.3)
+
+### 1. Swarm, Node Bridge & Hive WebView Fixes
+* Added a dynamic `node` Bionic bridge (`BRIDGE_FORMAT = 8`), background `nodejs-lts` auto-seeding, `# AGY fallback` replacement in `pkg`/`pkg_core.py`, and post-startup `builtin/plugins/swarm` sync.
+* Fixed Swarm Hive Android WebView flicker/ghosting (cached PNG bee `<img>` sprites, 3 persistent SVG `<g>` layers, deterministic bee ordering, width-guarded `ResizeObserver`) and added a Swarm quick-open composer chip.
+
+### 2. Plugin OAuth, Google Chooser & Local GitHub Device Flow
+* Fixed plugin OAuth `redirect_uri_mismatch` (`PLUGIN_AUTH_SIGN_IN_MODE_REDIRECT`), enforced `prompt=select_account` on Google OAuth URLs, and bundled multi-account `GitHub (Local)` with RFC 8628 Device Flow login.
+* Added `agy-plugin-env`, `agy-git-credential`, and `05-plugin-env.sh` credential injection for `bash`, `sh -c`, `gh`, and `git` with `AGY_ACCOUNT` selection.
+
+### 3. Background Stream Continuity, Notifications & Mobile UX
+* Kept WebView streams draining in background (`RENDERER_PRIORITY_IMPORTANT`), force-reset stalled `Stream*` RPCs on `agy:host-resume`, wired `window.nativeNotifications` with conversation deep-linking, and added an active-work-gated background reply watcher.
+* Added step-by-step Back navigation (with compatibility `mousedown`-safe long-press `mobile-back-to-home` passthrough), Plugins mobile Flexbox/CSS fixes, and optional local project folder deletion (`ProjectFolderDeleter`) gated to explicit confirm clicks.
+* Removed unused Shizuku manifest `<queries>`/`API_V23`/`V3_SUPPORT` entries while keeping `rish` intact.
+
+---
+
 # Antigravity for Android v2.36.0.2 (Antigravity Core 2.36.0)
 
 ## Release Packages

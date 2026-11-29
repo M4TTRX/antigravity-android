@@ -119,6 +119,22 @@ EOF
 if [ -z "${BASH_ENV:-}" ] && [ -r "$PREFIX/etc/profile.d/05-plugin-env.sh" ]; then
   export BASH_ENV="$PREFIX/etc/profile.d/05-plugin-env.sh"
 fi
+EOF
+                                if [ "$bname" = "sh" ]; then
+                                    cat >> "$runtime_bin/$bname" <<'EOF'
+if [ -z "${ENV:-}" ] && [ -r "$PREFIX/etc/profile.d/05-plugin-env.sh" ]; then
+  export ENV="$PREFIX/etc/profile.d/05-plugin-env.sh"
+fi
+_agy_secrets="${AGY_PLUGIN_SECRETS_FILE:-${XDG_CONFIG_HOME:-${HOME:-$(dirname "$PREFIX")}/.config}/antigravity/plugin-secrets.json}"
+if [ -r "$_agy_secrets" ] && [ -x "$PREFIX/bin/python3" ] && [ -f "$PREFIX/bin/agy-plugin-env" ]; then
+  if { [ -z "${GH_TOKEN:-}" ] && [ -z "${GITHUB_TOKEN:-}" ]; } || { [ "${_AGY_GH_TOKEN_SOURCE:-}" = "plugin" ] && [ "${AGY_ACCOUNT:-}" != "${_AGY_GH_TOKEN_ACCOUNT:-}" ]; }; then
+    eval "$("$PREFIX/bin/python3" -B "$PREFIX/bin/agy-plugin-env" sh 2>/dev/null)" || true
+  fi
+fi
+unset _agy_secrets
+EOF
+                                fi
+                                cat >> "$runtime_bin/$bname" <<'EOF'
 if [ -z "${GIT_CONFIG_COUNT:-}" ] && [ -x "$PREFIX/bin/agy-git-credential" ]; then
   export GIT_CONFIG_COUNT=1
   export GIT_CONFIG_KEY_0="credential.https://github.com.helper"
@@ -139,7 +155,7 @@ EOF
                                 cat >> "$runtime_bin/$bname" <<EOF
 _agy_secrets="\${AGY_PLUGIN_SECRETS_FILE:-\${XDG_CONFIG_HOME:-\${HOME:-\$(dirname "\$PREFIX")}/.config}/antigravity/plugin-secrets.json}"
 if [ -r "\$_agy_secrets" ] && [ -x "\$PREFIX/bin/python3" ] && [ -f "\$PREFIX/bin/agy-plugin-env" ]; then
-  if [ -z "\${GH_TOKEN:-}" ] && [ -z "\${GITHUB_TOKEN:-}" ] || [ -n "\${AGY_ACCOUNT:-}" ]; then
+  if { [ -z "\${GH_TOKEN:-}" ] && [ -z "\${GITHUB_TOKEN:-}" ]; } || [ "\${AGY_ACCOUNT:-}" != "\${_AGY_GH_TOKEN_ACCOUNT:-}" ]; then
     exec "\$PREFIX/bin/python3" -B "\$PREFIX/bin/agy-plugin-env" exec -- "\$PREFIX/bin/$bname" "\$@"
   fi
 fi

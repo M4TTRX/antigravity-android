@@ -715,7 +715,7 @@ if (!global.__AG_GITHUB_DEVICE_AUTH_INSTALLED__) {
       copyBtn.setAttribute('data-agy-github-auth', 'copy-btn');
       copyBtn.addEventListener('click', function () {
         if (!activeSession) return;
-        activeSession.copied = copyCode(activeSession.userCode) || true;
+        activeSession.copied = copyCode(activeSession.userCode);
         renderAll();
       });
       codeRow.appendChild(copyBtn);

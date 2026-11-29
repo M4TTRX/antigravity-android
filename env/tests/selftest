@@ -575,6 +575,31 @@ EOF
         bad "agy-git-credential behavior ($got_gc / $got_gc_other)"
     fi
 
+    # 8. Generated sh/gh/git bridges inject GH_TOKEN in non-interactive `sh -c "gh"`
+    mkdir -p "$PE_TMP/runtime/bin"
+    ln -sf "$(command -v sh)" "$PE_PREFIX/bin/sh"
+    : > "$PE_PREFIX/bin/git"
+    chmod 755 "$PE_PREFIX/bin/git"
+    if (
+        PREFIX="$PE_PREFIX"
+        export PREFIX
+        . "$PKG_DIR/pkg"
+        write_runtime_bridges $'bin/sh\nbin/gh\nbin/git'
+    ) && grep -Fq 'credential.https://github.com.helper' "$PE_TMP/runtime/bin/git" \
+      && grep -Fq 'agy-plugin-env' "$PE_TMP/runtime/bin/gh"; then
+        got_sh_c="$(env -i PATH="$PE_PATH" LD_LIBRARY_PATH="$PE_LD" HOME="$PE_HOME" \
+            "$PE_TMP/runtime/bin/sh" -c 'gh')"
+        got_sh_c_acct="$(env -i PATH="$PE_PATH" LD_LIBRARY_PATH="$PE_LD" HOME="$PE_HOME" AGY_ACCOUNT="work" \
+            "$PE_TMP/runtime/bin/sh" -c 'gh')"
+        if [ "$got_sh_c" = "tok_personal_111|tok_personal_111" ] && [ "$got_sh_c_acct" = "tok_work_222|tok_work_222" ]; then
+            ok "runtime/bin/sh bridge injects GH_TOKEN/GITHUB_TOKEN for non-interactive sh -c gh"
+        else
+            bad "runtime/bin/sh bridge sh -c gh ($got_sh_c / $got_sh_c_acct)"
+        fi
+    else
+        bad "write_runtime_bridges for sh/gh/git failed"
+    fi
+
     rm -rf "$PE_TMP"
 fi
 

@@ -539,14 +539,6 @@ if (!global.__AG_PROJECT_DELETE_FOLDER_INSTALLED__) {
     if (typeof confirmBtn.addEventListener === 'function') {
       confirmBtn.addEventListener('click', triggerDeleteIfChecked, true);
     }
-    if (typeof dialogEl.addEventListener === 'function') {
-      dialogEl.addEventListener('keydown', function (ev) {
-        if (!ev || ev.key !== 'Enter') return;
-        var target = ev.target;
-        if (target && target.tagName === 'BUTTON' && target !== confirmBtn) return;
-        triggerDeleteIfChecked();
-      }, true);
-    }
 
     footerRow.parentElement.insertBefore(row, footerRow);
     dialogEl.setAttribute(DIALOG_ATTR, 'true');

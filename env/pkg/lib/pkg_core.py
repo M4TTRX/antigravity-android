@@ -791,6 +791,21 @@ def _write_runtime_bridges(prefix: str, rel_files: List[str]) -> None:
                 'if [ -z "${BASH_ENV:-}" ] && [ -r "$PREFIX/etc/profile.d/05-plugin-env.sh" ]; then\n'
                 '  export BASH_ENV="$PREFIX/etc/profile.d/05-plugin-env.sh"\n'
                 "fi\n"
+            )
+            if bname == "sh":
+                extra += (
+                    'if [ -z "${ENV:-}" ] && [ -r "$PREFIX/etc/profile.d/05-plugin-env.sh" ]; then\n'
+                    '  export ENV="$PREFIX/etc/profile.d/05-plugin-env.sh"\n'
+                    "fi\n"
+                    '_agy_secrets="${AGY_PLUGIN_SECRETS_FILE:-${XDG_CONFIG_HOME:-${HOME:-$(dirname "$PREFIX")}/.config}/antigravity/plugin-secrets.json}"\n'
+                    'if [ -r "$_agy_secrets" ] && [ -x "$PREFIX/bin/python3" ] && [ -f "$PREFIX/bin/agy-plugin-env" ]; then\n'
+                    '  if { [ -z "${GH_TOKEN:-}" ] && [ -z "${GITHUB_TOKEN:-}" ]; } || { [ "${_AGY_GH_TOKEN_SOURCE:-}" = "plugin" ] && [ "${AGY_ACCOUNT:-}" != "${_AGY_GH_TOKEN_ACCOUNT:-}" ]; }; then\n'
+                    '    eval "$("$PREFIX/bin/python3" -B "$PREFIX/bin/agy-plugin-env" sh 2>/dev/null)" || true\n'
+                    "  fi\n"
+                    "fi\n"
+                    "unset _agy_secrets\n"
+                )
+            extra += (
                 'if [ -z "${GIT_CONFIG_COUNT:-}" ] && [ -x "$PREFIX/bin/agy-git-credential" ]; then\n'
                 "  export GIT_CONFIG_COUNT=1\n"
                 '  export GIT_CONFIG_KEY_0="credential.https://github.com.helper"\n'
@@ -809,7 +824,7 @@ def _write_runtime_bridges(prefix: str, rel_files: List[str]) -> None:
             extra += (
                 '_agy_secrets="${AGY_PLUGIN_SECRETS_FILE:-${XDG_CONFIG_HOME:-${HOME:-$(dirname "$PREFIX")}/.config}/antigravity/plugin-secrets.json}"\n'
                 'if [ -r "$_agy_secrets" ] && [ -x "$PREFIX/bin/python3" ] && [ -f "$PREFIX/bin/agy-plugin-env" ]; then\n'
-                '  if [ -z "${GH_TOKEN:-}" ] && [ -z "${GITHUB_TOKEN:-}" ] || [ -n "${AGY_ACCOUNT:-}" ]; then\n'
+                '  if { [ -z "${GH_TOKEN:-}" ] && [ -z "${GITHUB_TOKEN:-}" ]; } || [ "${AGY_ACCOUNT:-}" != "${_AGY_GH_TOKEN_ACCOUNT:-}" ]; then\n'
                 f'    exec "$PREFIX/bin/python3" -B "$PREFIX/bin/agy-plugin-env" exec -- "$PREFIX/bin/{bname}" "$@"\n'
                 "  fi\n"
                 "fi\n"

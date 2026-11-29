@@ -402,10 +402,13 @@ function createEnv(init) {
     location: loc,
     history: hist,
     getHistoryBacks: () => historyBacks,
-    fireMobileBackTap(target, holdMs) {
+    fireMobileBackTap(target, holdMs, compatMousedown) {
       const downEv = { type: 'pointerdown', target };
       sandbox.document.dispatchEvent(downEv);
       fakeNow += holdMs || 0;
+      if (compatMousedown) {
+        sandbox.document.dispatchEvent({ type: 'mousedown', target });
+      }
       const clickEv = {
         type: 'click',
         target,
@@ -672,11 +675,16 @@ function createEnv(init) {
   assert.strictEqual(shortTap.stopped, true, 'short tap on nested route must stopImmediatePropagation');
   assert.strictEqual(env.getHistoryBacks(), 1, 'short tap on nested route must call history.back()');
 
-  // 12b. Long-press (>= 450ms) on nested route -> passthrough to Home
+  // 12b. Long-press (>= 450ms) on nested route -> passthrough to Home (including compatibility mousedown)
   const longTap = env.fireMobileBackTap(homeBack, 500);
   assert.strictEqual(longTap.defaultPrevented, false, 'long-press must not intercept');
   assert.strictEqual(longTap.stopped, false, 'long-press must pass through to native HR()');
   assert.strictEqual(env.getHistoryBacks(), 1, 'long-press must not call history.back()');
+
+  const compatClick = env.fireMobileBackTap(homeBack, 500, true);
+  assert.strictEqual(compatClick.defaultPrevented, false, 'compatibility mousedown must not reset long-press timestamp');
+  assert.strictEqual(compatClick.stopped, false, 'long-press with compatibility mousedown must pass through to Home');
+  assert.strictEqual(env.getHistoryBacks(), 1, 'long-press with compatibility mousedown must not call history.back()');
 
   // 12c. Nested route with __TSR_index === 0 -> clicks parent breadcrumb
   env.history.state = { __TSR_index: 0 };
@@ -2215,7 +2223,7 @@ assert.strictEqual(dRemote.dialog.querySelector('[data-agy-delete-folder-checkbo
 assert.strictEqual(dGithub.dialog.querySelector('[data-agy-delete-folder-checkbox="true"]'), null);
 assert.strictEqual(dProtected.dialog.querySelector('[data-agy-delete-folder-checkbox="true"]'), null);
 
-// 4. Confirm while checked -> calls Android.deleteProjectFolder(token, path) once.
+// 4. Pressing Enter while focused on checkbox must NOT trigger folder deletion.
 const d2 = makeDeleteDialog('proj-local', 'MyApp', 'Delete Workspace');
 assert.strictEqual(sandbox.__agProjectDeleteFolder.scan(), 1);
 const cb2 = d2.dialog.querySelector('[data-agy-delete-folder-checkbox="true"]');
@@ -2223,6 +2231,10 @@ const row2 = d2.dialog.querySelector('[data-agy-delete-folder-row="true"]');
 cb2.checked = true;
 cb2.dispatchEvent({ type: 'change' });
 assert.strictEqual(row2.getAttribute('data-checked'), 'true', 'row must reflect checked danger state');
+d2.dialog.dispatchEvent({ type: 'keydown', key: 'Enter', target: cb2 });
+assert.strictEqual(deleteCalls.length, 0, 'Enter on checkbox must not delete project folder');
+
+// 5. Confirm while checked -> calls Android.deleteProjectFolder(token, path) once.
 d2.deleteBtn.click();
 assert.strictEqual(deleteCalls.length, 1, 'confirm with checked checkbox must call native deleter');
 assert.strictEqual(deleteCalls[0].token, 'tok-secret-123');
