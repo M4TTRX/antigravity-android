@@ -241,11 +241,30 @@ def update_app_version_files(
         f"### What's New in v{app_ver} (Antigravity {core_display})",
     )
     if core_ver is not None and build_tag is not None:
-        replace_regex_once(
-            wf,
-            r"\*\*Upstream Antigravity [0-9]+\.[0-9]+\.[0-9]+:\*\*[^\n]*",
-            f"**Upstream Antigravity {core_ver}:** Updated `language_server` (`{build_tag}`) and embedded web UI assets with automated patch verification.",
+        upstream_note = (
+            f"**Upstream Antigravity {core_ver}:** Updated `language_server` (`{build_tag}`) "
+            "and embedded web UI assets with automated patch verification."
         )
+        with open(wf, "r", encoding="utf-8") as f:
+            wf_text = f.read()
+        new_wf_text, count = re.subn(
+            r"\*\*Upstream Antigravity [0-9]+\.[0-9]+\.[0-9]+:\*\*[^\n]*",
+            upstream_note,
+            wf_text,
+            count=1,
+        )
+        if count == 0:
+            new_wf_text, count = re.subn(
+                rf"(^([ \t]*)### What's New in v{re.escape(app_ver)}[^\n]*\n+)",
+                rf"\1\2* {upstream_note}\n",
+                wf_text,
+                count=1,
+                flags=re.M,
+            )
+            if count != 1:
+                raise RuntimeError(f"Expected '### What's New in v{app_ver}' heading in {wf}, got {count}")
+        with open(wf, "w", encoding="utf-8") as f:
+            f.write(new_wf_text)
     replace_regex_once(wf, r"APP_VERSION_CODE=[0-9]+", f"APP_VERSION_CODE={app_code}")
 
 

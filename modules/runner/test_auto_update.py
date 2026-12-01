@@ -77,6 +77,43 @@ class TestAutoUpdate(unittest.TestCase):
                 self.assertEqual(f.read(), "console.log('new');")
             self.assertTrue(os.path.isfile(os.path.join(web_dir, "prism", "components", "prism-latex.min.js")))
 
+    def test_update_app_version_files_inserts_upstream_note_when_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.makedirs(os.path.join(tmp, "config"))
+            os.makedirs(os.path.join(tmp, "app", "src", "main"))
+            os.makedirs(os.path.join(tmp, ".github", "workflows"))
+
+            with open(os.path.join(tmp, "config", "app.env"), "w", encoding="utf-8") as f:
+                f.write("APP_VERSION_NAME=2.36.0.5\nAPP_VERSION_CODE=2360005\nCORE_VERSION=2.36.0\n")
+            with open(os.path.join(tmp, "app", "src", "main", "AndroidManifest.xml"), "w", encoding="utf-8") as f:
+                f.write('<manifest android:versionCode="2360005" android:versionName="2.36.0.5">\n')
+            with open(os.path.join(tmp, "README.md"), "w", encoding="utf-8") as f:
+                f.write("App-v2.36.0.5 Core-2.36.0\n")
+            with open(os.path.join(tmp, ".github", "workflows", "build-and-release.yml"), "w", encoding="utf-8") as f:
+                f.write(
+                    "description: 'Release Tag (e.g. v2.36.0.5)'\n"
+                    "default: 'v2.36.0.5'\n"
+                    "format('Antigravity for Android {0} (Core 2.36.0)', x)\n"
+                    "<h3>Antigravity for Android &bull; Core 2.36.0</h3>\n"
+                    "            ### What's New in v2.36.0.5 (Antigravity 2.36.0)\n\n"
+                    "            * **App Fix:** Custom release bullet.\n"
+                    "APP_VERSION_CODE=2360005\n"
+                )
+
+            auto_update.update_app_version_files(
+                tmp,
+                app_ver="2.37.0.0",
+                app_code=2370000,
+                core_ver="2.37.0",
+                build_tag="2.37.0-6712985268387840",
+            )
+            with open(os.path.join(tmp, ".github", "workflows", "build-and-release.yml"), "r", encoding="utf-8") as f:
+                wf = f.read()
+            self.assertIn("### What's New in v2.37.0.0 (Antigravity 2.37.0)", wf)
+            self.assertIn("            * **Upstream Antigravity 2.37.0:** Updated `language_server` (`2.37.0-6712985268387840`)", wf)
+            self.assertIn("            * **App Fix:** Custom release bullet.", wf)
+            self.assertIn("APP_VERSION_CODE=2370000", wf)
+
 
 if __name__ == "__main__":
     unittest.main()
