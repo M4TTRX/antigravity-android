@@ -10,7 +10,7 @@
   [![Arch](https://img.shields.io/badge/ARM64-v8.0--A%2B-blue?style=flat-square)](https://arm.com)
   [![Release](https://img.shields.io/badge/App-v2.37.0.0-blueviolet?style=flat-square)](https://github.com/salmanbappi/antigravity-android/releases)
   [![Core](https://img.shields.io/badge/Core-2.37.0-informational?style=flat-square)](modules/core/spec/version.env)
-  [![Discord](https://img.shields.io/badge/Discord-Community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/r4XTBuWpvA)
+  [![Discord](https://img.shields.io/badge/Discord-Community-5865F2?style=flat-square&logo=discord&logoColor=white)](https://discord.gg/gqPrxydDdS)
   [![License](https://img.shields.io/badge/License-Apache_2.0-orange?style=flat-square)](LICENSE)
 
   <br/>
@@ -124,6 +124,12 @@ antigravity/
 
 ---
 
+### Community
+
+Have questions, feedback, or want to share what you're building on Android? **[Join our Discord server](https://discord.gg/gqPrxydDdS)** to connect with other users, get help with setup, and follow new releases.
+
+---
+
 <div align="center">
-  <sub>Join our <a href="https://discord.gg/r4XTBuWpvA">Discord Community</a> &bull; Licensed under the <a href="LICENSE">Apache 2.0 License</a></sub>
+  <sub>Join our <a href="https://discord.gg/gqPrxydDdS">Discord Community</a> &bull; Licensed under the <a href="LICENSE">Apache 2.0 License</a></sub>
 </div>
