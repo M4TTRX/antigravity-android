@@ -10,9 +10,12 @@ SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 MODULES_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
 sys.path.insert(0, os.path.join(MODULES_DIR, "groups", "failfast"))
 sys.path.insert(0, os.path.join(MODULES_DIR, "groups", "syscalls"))
+sys.path.insert(0, os.path.join(MODULES_DIR, "groups", "sigill"))
 
 import crash_suppressor
 import pidfd
+import sigill_handler
+import sigprocmask
 
 
 class TestDynamicPatches(unittest.TestCase):
@@ -64,6 +67,42 @@ class TestDynamicPatches(unittest.TestCase):
 
         ok_ver, info_ver = pidfd.apply(blob, verify=True)
         self.assertTrue(ok_ver)
+        self.assertEqual(info_ver["status"], "verified")
+
+    def test_dynamic_crashpad_sigill_shifted_str_q0(self):
+        # Crashpad sequence with str q0, [x12, #0x140] (0x3d805180) instead of [x27, #0x160]
+        cp_unseen = bytes.fromhex("c8108052800080528051803d010000d41f0440b1")
+        blob = bytearray(b"\x00" * 16 + sigill_handler.TARGET_GO + b"\x00" * 16 + cp_unseen + b"\x00" * 16)
+
+        ok, info = sigill_handler.apply(blob, dry_run=False)
+        self.assertTrue(ok, info)
+        self.assertEqual(info["status"], "patched")
+        self.assertEqual(info["crashpad_raw"], 1)
+
+        ok_re, info_re = sigill_handler.apply(blob, dry_run=False)
+        self.assertTrue(ok_re)
+        self.assertEqual(info_re["status"], "already_patched")
+
+        ok_ver, info_ver = sigill_handler.apply(blob, verify=True)
+        self.assertTrue(ok_ver, info_ver)
+        self.assertEqual(info_ver["status"], "verified")
+
+    def test_dynamic_sigprocmask_reordered_stack_offset(self):
+        # posix_spawn sequence with sp+0x110/0x118 and reordered mov w3, #8 / mov x0, xzr
+        ps_unseen = bytes.fromhex("08008092e1430491e263049103018052e0031faae88b00f9e8108052010000d4")
+        blob = bytearray(b"\x00" * 16 + ps_unseen + b"\x00" * 16)
+
+        ok, info = sigprocmask.apply(blob, dry_run=False)
+        self.assertTrue(ok, info)
+        self.assertEqual(info["status"], "patched")
+        self.assertEqual(info["posix_spawn_raw"], 1)
+
+        ok_re, info_re = sigprocmask.apply(blob, dry_run=False)
+        self.assertTrue(ok_re)
+        self.assertEqual(info_re["status"], "already_patched")
+
+        ok_ver, info_ver = sigprocmask.apply(blob, verify=True)
+        self.assertTrue(ok_ver, info_ver)
         self.assertEqual(info_ver["status"], "verified")
 
 

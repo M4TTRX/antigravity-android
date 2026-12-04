@@ -7,21 +7,58 @@ clears bit 3 (1 << (SIGILL - 1)), writes it to a safe 16-byte aligned stack slot
 """
 import sys
 import os
-from typing import Tuple, Dict, Any
+import struct
+from typing import Tuple, Dict, Any, List
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 PATCHES_ROOT = os.path.dirname(os.path.dirname(SCRIPT_DIR))
 sys.path.insert(0, os.path.join(PATCHES_ROOT, "engine"))
 
-import byte_replacer
-
 # Target: posix_spawn / fork direct sys_rt_sigprocmask (mov x8, #-1 -> mov x8, #-9)
 TARGET_POSIX_SPAWN = bytes.fromhex("08008092e1030491e2230491e0031faa03018052e88300f9e8108052010000d4")
 REPL_POSIX_SPAWN = bytes.fromhex("08018092e1030491e2230491e0031faa03018052e88300f9e8108052010000d4")
 
+_SYSCALL_TAIL = bytes.fromhex("e8108052010000d4")  # mov w8, #135; svc #0
+_INSN_MOV_X8_NEG1 = 0x92800008
+_INSN_MOV_X8_NEG9 = 0x92800108
+_INSN_MOV_W3_8 = 0x52800103
+_INSN_MOV_X0_XZR = 0xAA1F03E0
+
+
+def _is_posix_spawn_body(insns: Tuple[int, ...]) -> bool:
+    """Verify the 5 setup instructions between mov x8, #-1/-9 and mov w8, #135; svc #0."""
+    body = insns[1:6]
+    return (
+        _INSN_MOV_W3_8 in body
+        and _INSN_MOV_X0_XZR in body
+        and any((x & 0xFFC003FF) == 0xF90003E8 for x in body)   # str x8, [sp, #imm]
+        and any((x & 0xFF0003FF) == 0x910003E1 for x in body)   # add x1, sp, #imm
+        and any((x & 0xFF0003FF) == 0x910003E2 for x in body)   # add x2, sp, #imm
+    )
+
+
+def _scan_posix_spawn(data: bytearray) -> Tuple[List[int], List[int]]:
+    """Locate raw and patched posix_spawn sys_rt_sigprocmask sequences regardless of stack offset/order."""
+    ps_raw: List[int] = []
+    ps_pat: List[int] = []
+    pos = 0
+    while True:
+        pos = data.find(_SYSCALL_TAIL, pos)
+        if pos < 0:
+            break
+        if pos % 4 == 0 and pos >= 24:
+            start = pos - 24
+            insns = struct.unpack_from("<IIIIIIII", data, start)
+            if insns[0] == _INSN_MOV_X8_NEG1 and _is_posix_spawn_body(insns):
+                ps_raw.append(start)
+            elif insns[0] == _INSN_MOV_X8_NEG9 and _is_posix_spawn_body(insns):
+                ps_pat.append(start)
+        pos += 4
+    return ps_raw, ps_pat
+
+
 def apply(data: bytearray, verify: bool = False, dry_run: bool = False, allow_missing: bool = False) -> Tuple[bool, Dict[str, Any]]:
-    ps_raw = byte_replacer.find_offsets(data, TARGET_POSIX_SPAWN)
-    ps_pat = byte_replacer.find_offsets(data, REPL_POSIX_SPAWN)
+    ps_raw, ps_pat = _scan_posix_spawn(data)
 
     info = {
         "name": "sigprocmask",
@@ -52,7 +89,7 @@ def apply(data: bytearray, verify: bool = False, dry_run: bool = False, allow_mi
 
     if not dry_run:
         for off in ps_raw:
-            data[off:off + len(REPL_POSIX_SPAWN)] = REPL_POSIX_SPAWN
+            struct.pack_into("<I", data, off, _INSN_MOV_X8_NEG9)
         info["status"] = "patched"
     else:
         info["status"] = "dry_run"

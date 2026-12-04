@@ -38,7 +38,7 @@ def run_pipeline():
     archive_path = os.path.join(CORE_DIR, "pristine", "language_server.tar.gz")
     assert os.path.isfile(archive_path), f"Missing archive: {archive_path}"
     
-    expected_archive_sha = "31938dfbe518d600f10dd0d3acbb6e92b7d75334aaf8c1f6387161bc975ecffc"
+    expected_archive_sha = "fb9fe07ce29d462619e45f5cf96b5fc67b6308c87b074075e01183d51f3a4d23"
     checksum_checker.verify_checksum(archive_path, expected_archive_sha)
     print("  [OK] Pristine archive SHA-256 match confirmed.")
 
