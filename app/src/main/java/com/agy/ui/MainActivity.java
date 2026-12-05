@@ -40,6 +40,7 @@ import com.agy.ui.overlay.VoiceOverlayController;
 import com.agy.ui.splash.SplashController;
 import com.agy.ui.webview.AgyWebChromeClient;
 import com.agy.ui.webview.DesktopModePrefs;
+import com.agy.ui.webview.TextZoomPrefs;
 import com.agy.ui.webview.WebViewHost;
 import com.agy.util.SensitiveDataRedactor;
 import com.agy.util.ViewParams;
@@ -397,6 +398,18 @@ public class MainActivity extends Activity
             webViewHost.setDesktopMode(enabled);
         } else {
             DesktopModePrefs.setDesktopMode(this, enabled);
+        }
+    }
+
+    public int getTextZoom() {
+        return webViewHost != null ? webViewHost.getTextZoom() : TextZoomPrefs.getTextZoom(this);
+    }
+
+    public void setTextZoom(int zoom) {
+        if (webViewHost != null) {
+            webViewHost.setTextZoom(zoom);
+        } else {
+            TextZoomPrefs.setTextZoom(this, zoom);
         }
     }
 
