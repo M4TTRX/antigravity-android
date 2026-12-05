@@ -578,8 +578,9 @@ public class MainActivity extends Activity
             }
         }
         if (voiceActive && !destroying) {
+            int port = androidBridge != null ? androidBridge.getEnginePort() : 0;
             String baseUrl = androidBridge != null ? androidBridge.getEngineBaseUrl() : "https://127.0.0.1/";
-            ensureVoiceOverlay().show(baseUrl, voicePillHtml, voiceHtmlClass, voiceHtmlStyle);
+            ensureVoiceOverlay().show(port, baseUrl, voicePillHtml, voiceHtmlClass, voiceHtmlStyle);
         }
         super.onStop();
     }
@@ -834,8 +835,9 @@ public class MainActivity extends Activity
             return;
         }
         if (!sInForeground && !destroying) {
+            int port = androidBridge != null ? androidBridge.getEnginePort() : 0;
             String baseUrl = androidBridge != null ? androidBridge.getEngineBaseUrl() : "https://127.0.0.1/";
-            ensureVoiceOverlay().show(baseUrl, this.voicePillHtml, this.voiceHtmlClass, this.voiceHtmlStyle);
+            ensureVoiceOverlay().show(port, baseUrl, this.voicePillHtml, this.voiceHtmlClass, this.voiceHtmlStyle);
         } else if (voiceOverlay != null && voiceOverlay.isShowing()) {
             voiceOverlay.updateContent(this.voicePillHtml, this.voiceHtmlClass, this.voiceHtmlStyle);
         }

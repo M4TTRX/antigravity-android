@@ -5,6 +5,8 @@ import android.annotation.SuppressLint;
 import android.content.Context;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.net.Uri;
+import android.net.http.SslError;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -18,9 +20,17 @@ import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.animation.DecelerateInterpolator;
 import android.webkit.JavascriptInterface;
+import android.webkit.SslErrorHandler;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+
+import com.agy.core.CoreReadyProbe;
+import com.agy.ui.webview.LocalAssetServer;
+import com.agy.util.TrustedCoreOrigin;
 
 import org.json.JSONObject;
 
@@ -31,8 +41,8 @@ import org.json.JSONObject;
 public final class VoiceOverlayController {
 
     private static final String TAG = "VoiceOverlay";
-    private static final int OVERLAY_WIDTH_DP = 176;
-    private static final int OVERLAY_HEIGHT_DP = 48;
+    private static final int OVERLAY_WIDTH_DP = 184;
+    private static final int OVERLAY_HEIGHT_DP = 52;
     private static final int EDGE_MARGIN_DP = 12;
 
     public interface Listener {
@@ -43,6 +53,7 @@ public final class VoiceOverlayController {
 
     private final Context appContext;
     private final WindowManager windowManager;
+    private final LocalAssetServer assetServer;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Listener listener;
 
@@ -52,6 +63,7 @@ public final class VoiceOverlayController {
     private boolean showing = false;
     private boolean pageLoaded = false;
 
+    private int lastEnginePort = 0;
     private String lastBaseUrl = "https://127.0.0.1/";
     private String lastPillHtml = "";
     private String lastHtmlClass = "dark";
@@ -60,6 +72,7 @@ public final class VoiceOverlayController {
     public VoiceOverlayController(Context context, Listener listener) {
         this.appContext = context.getApplicationContext();
         this.windowManager = (WindowManager) this.appContext.getSystemService(Context.WINDOW_SERVICE);
+        this.assetServer = new LocalAssetServer(this.appContext);
         this.listener = listener;
     }
 
@@ -74,11 +87,14 @@ public final class VoiceOverlayController {
         }
     }
 
-    public void show(final String baseUrl, final String pillHtml,
+    public void show(final int enginePort, final String baseUrl, final String pillHtml,
                      final String htmlClass, final String htmlStyle) {
         runOnMain(new Runnable() {
             @Override
             public void run() {
+                if (enginePort > 0) {
+                    lastEnginePort = enginePort;
+                }
                 if (baseUrl != null && !baseUrl.isEmpty()) {
                     lastBaseUrl = baseUrl.endsWith("/") ? baseUrl : (baseUrl + "/");
                 }
@@ -96,7 +112,12 @@ public final class VoiceOverlayController {
                     pushUpdateToWebView();
                     return;
                 }
-                if (windowManager == null || !canDrawOverlays(appContext)) {
+                if (windowManager == null) {
+                    Log.w(TAG, "show skipped: windowManager is null");
+                    return;
+                }
+                if (!canDrawOverlays(appContext)) {
+                    Log.w(TAG, "show skipped: SYSTEM_ALERT_WINDOW not granted");
                     return;
                 }
                 try {
@@ -129,12 +150,12 @@ public final class VoiceOverlayController {
                             "text/html",
                             "UTF-8",
                             null);
-                    pageLoaded = true;
 
                     windowManager.addView(container, layoutParams);
                     showing = true;
+                    Log.i(TAG, "Voice overlay shown (port=" + lastEnginePort + ")");
                 } catch (Throwable t) {
-                    Log.w(TAG, "Failed to show voice overlay: " + t.getMessage());
+                    Log.w(TAG, "Failed to show voice overlay: " + t.getMessage(), t);
                     cleanupView();
                 }
             }
@@ -178,7 +199,6 @@ public final class VoiceOverlayController {
     private WebView buildOverlayWebView() {
         WebView wv = new WebView(appContext);
         wv.setBackgroundColor(Color.TRANSPARENT);
-        wv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
         wv.setVerticalScrollBarEnabled(false);
         wv.setHorizontalScrollBarEnabled(false);
 
@@ -187,6 +207,39 @@ public final class VoiceOverlayController {
         ws.setDomStorageEnabled(false);
         ws.setAllowFileAccess(false);
         ws.setAllowContentAccess(false);
+
+        wv.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                if (request == null || request.getUrl() == null || lastEnginePort <= 0) {
+                    return null;
+                }
+                return assetServer.intercept(appContext, request.getUrl(), request.getMethod(), lastEnginePort);
+            }
+
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                String rawUrl = error != null ? error.getUrl() : null;
+                if (rawUrl != null && lastEnginePort > 0) {
+                    try {
+                        Uri uri = Uri.parse(rawUrl);
+                        if (TrustedCoreOrigin.matches(uri, lastEnginePort)
+                                && CoreReadyProbe.matchesCert(appContext, error.getCertificate())) {
+                            handler.proceed();
+                            return;
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                handler.cancel();
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageLoaded = true;
+                pushUpdateToWebView();
+            }
+        });
 
         wv.addJavascriptInterface(new OverlayJsBridge(), "AgyOverlayBridge");
         return wv;
