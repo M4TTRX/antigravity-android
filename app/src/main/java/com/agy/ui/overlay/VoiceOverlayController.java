@@ -1,12 +1,15 @@
 package com.agy.ui.overlay;
 
+import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.RadialGradient;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.os.Build;
 import android.os.Handler;
@@ -15,7 +18,6 @@ import android.provider.Settings;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Gravity;
-import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
@@ -24,20 +26,20 @@ import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
 
 /**
- * Floating draggable live-voice orb shown over other apps (e.g. Maps) when
- * Antigravity is backgrounded during an active voice session.
- * Tap returns to Antigravity; long-press toggles mic mute.
+ * Floating draggable live-voice pill matching the in-app voice pill UI:
+ * [ Color-shifting Orb (tap -> return to app) | Mic (tap -> mute) | Red X (tap -> end) ].
  */
 public final class VoiceOverlayController {
 
     private static final String TAG = "VoiceOverlay";
-    private static final int ORB_SIZE_DP = 58;
+    private static final int PILL_WIDTH_DP = 152;
+    private static final int PILL_HEIGHT_DP = 54;
     private static final int EDGE_MARGIN_DP = 12;
-    private static final long LONG_PRESS_MS = 480L;
 
     public interface Listener {
         void onOrbTapped();
-        void onOrbLongPressed();
+        void onMuteTapped();
+        void onEndTapped();
     }
 
     private final Context appContext;
@@ -45,10 +47,11 @@ public final class VoiceOverlayController {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Listener listener;
 
-    private OrbView orbView;
+    private PillView pillView;
     private WindowManager.LayoutParams layoutParams;
     private boolean showing = false;
     private boolean muted = false;
+    private String voiceState = "listening";
 
     public VoiceOverlayController(Context context, Listener listener) {
         this.appContext = context.getApplicationContext();
@@ -67,14 +70,15 @@ public final class VoiceOverlayController {
         }
     }
 
-    public void show(final boolean isMuted) {
+    public void show(final boolean isMuted, final String state) {
         runOnMain(new Runnable() {
             @Override
             public void run() {
                 muted = isMuted;
+                voiceState = state != null ? state : "listening";
                 if (showing) {
-                    if (orbView != null) {
-                        orbView.setMuted(muted);
+                    if (pillView != null) {
+                        pillView.updateState(muted, voiceState);
                     }
                     return;
                 }
@@ -82,7 +86,8 @@ public final class VoiceOverlayController {
                     return;
                 }
                 try {
-                    int sizePx = dp(ORB_SIZE_DP);
+                    int wPx = dp(PILL_WIDTH_DP);
+                    int hPx = dp(PILL_HEIGHT_DP);
                     int marginPx = dp(EDGE_MARGIN_DP);
                     DisplayMetrics dm = appContext.getResources().getDisplayMetrics();
                     int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -92,18 +97,18 @@ public final class VoiceOverlayController {
                             | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS;
 
                     layoutParams = new WindowManager.LayoutParams(
-                            sizePx, sizePx, type, flags, PixelFormat.TRANSLUCENT);
+                            wPx, hPx, type, flags, PixelFormat.TRANSLUCENT);
                     layoutParams.gravity = Gravity.TOP | Gravity.START;
-                    layoutParams.x = Math.max(marginPx, dm.widthPixels - sizePx - marginPx);
+                    layoutParams.x = Math.max(marginPx, dm.widthPixels - wPx - marginPx);
                     layoutParams.y = Math.max(marginPx, dm.heightPixels / 3);
 
-                    orbView = new OrbView(appContext);
-                    orbView.setMuted(muted);
-                    attachTouchHandler(orbView, sizePx, marginPx);
+                    pillView = new PillView(appContext);
+                    pillView.updateState(muted, voiceState);
+                    attachTouchHandler(pillView, wPx, hPx, marginPx);
 
-                    windowManager.addView(orbView, layoutParams);
+                    windowManager.addView(pillView, layoutParams);
                     showing = true;
-                    orbView.startPulse();
+                    pillView.startAnim();
                 } catch (Throwable t) {
                     Log.w(TAG, "Failed to show voice overlay: " + t.getMessage());
                     cleanupView();
@@ -121,13 +126,14 @@ public final class VoiceOverlayController {
         });
     }
 
-    public void setMuted(final boolean isMuted) {
+    public void updateState(final boolean isMuted, final String state) {
         runOnMain(new Runnable() {
             @Override
             public void run() {
                 muted = isMuted;
-                if (orbView != null) {
-                    orbView.setMuted(isMuted);
+                voiceState = state != null ? state : "listening";
+                if (pillView != null) {
+                    pillView.updateState(muted, voiceState);
                 }
             }
         });
@@ -138,40 +144,26 @@ public final class VoiceOverlayController {
     }
 
     private void cleanupView() {
-        if (orbView != null) {
-            orbView.stopPulse();
+        if (pillView != null) {
+            pillView.stopAnim();
             if (showing && windowManager != null) {
                 try {
-                    windowManager.removeViewImmediate(orbView);
+                    windowManager.removeViewImmediate(pillView);
                 } catch (Throwable ignored) {
                 }
             }
         }
-        orbView = null;
+        pillView = null;
         layoutParams = null;
         showing = false;
     }
 
-    private void attachTouchHandler(final OrbView view, final int sizePx, final int marginPx) {
+    private void attachTouchHandler(final PillView view, final int wPx, final int hPx, final int marginPx) {
         final int touchSlop = ViewConfiguration.get(appContext).getScaledTouchSlop();
         view.setOnTouchListener(new View.OnTouchListener() {
             private int startX, startY;
-            private float downRawX, downRawY;
+            private float downRawX, downRawY, downLocalX;
             private boolean moved = false;
-            private boolean longPressed = false;
-
-            private final Runnable longPressRunnable = new Runnable() {
-                @Override
-                public void run() {
-                    if (!moved && showing && orbView != null) {
-                        longPressed = true;
-                        orbView.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-                        if (listener != null) {
-                            listener.onOrbLongPressed();
-                        }
-                    }
-                }
-            };
 
             @Override
             public boolean onTouch(View v, MotionEvent event) {
@@ -184,9 +176,8 @@ public final class VoiceOverlayController {
                         startY = layoutParams.y;
                         downRawX = event.getRawX();
                         downRawY = event.getRawY();
+                        downLocalX = event.getX();
                         moved = false;
-                        longPressed = false;
-                        mainHandler.postDelayed(longPressRunnable, LONG_PRESS_MS);
                         return true;
 
                     case MotionEvent.ACTION_MOVE:
@@ -194,14 +185,11 @@ public final class VoiceOverlayController {
                         float dy = event.getRawY() - downRawY;
                         if (!moved && (dx * dx + dy * dy) > (touchSlop * touchSlop)) {
                             moved = true;
-                            mainHandler.removeCallbacks(longPressRunnable);
                         }
                         if (moved) {
                             DisplayMetrics dm = appContext.getResources().getDisplayMetrics();
-                            int nextX = Math.round(startX + dx);
-                            int nextY = Math.round(startY + dy);
-                            layoutParams.x = clamp(nextX, 0, Math.max(0, dm.widthPixels - sizePx));
-                            layoutParams.y = clamp(nextY, marginPx, Math.max(marginPx, dm.heightPixels - sizePx - marginPx));
+                            layoutParams.x = clamp(Math.round(startX + dx), 0, Math.max(0, dm.widthPixels - wPx));
+                            layoutParams.y = clamp(Math.round(startY + dy), marginPx, Math.max(marginPx, dm.heightPixels - hPx - marginPx));
                             try {
                                 windowManager.updateViewLayout(v, layoutParams);
                             } catch (Throwable ignored) {
@@ -211,12 +199,16 @@ public final class VoiceOverlayController {
 
                     case MotionEvent.ACTION_UP:
                     case MotionEvent.ACTION_CANCEL:
-                        mainHandler.removeCallbacks(longPressRunnable);
                         if (moved) {
-                            snapToEdge(v, sizePx, marginPx);
-                        } else if (!longPressed && event.getActionMasked() == MotionEvent.ACTION_UP) {
-                            if (listener != null) {
+                            snapToEdge(v, wPx, marginPx);
+                        } else if (event.getActionMasked() == MotionEvent.ACTION_UP && listener != null) {
+                            int width = v.getWidth();
+                            if (downLocalX < width * 0.38f) {
                                 listener.onOrbTapped();
+                            } else if (downLocalX < width * 0.68f) {
+                                listener.onMuteTapped();
+                            } else {
+                                listener.onEndTapped();
                             }
                         }
                         return true;
@@ -228,15 +220,15 @@ public final class VoiceOverlayController {
         });
     }
 
-    private void snapToEdge(final View view, int sizePx, int marginPx) {
+    private void snapToEdge(final View view, int wPx, int marginPx) {
         if (layoutParams == null || windowManager == null) {
             return;
         }
         DisplayMetrics dm = appContext.getResources().getDisplayMetrics();
-        int midX = (dm.widthPixels - sizePx) / 2;
+        int midX = (dm.widthPixels - wPx) / 2;
         int targetX = layoutParams.x < midX
                 ? marginPx
-                : Math.max(marginPx, dm.widthPixels - sizePx - marginPx);
+                : Math.max(marginPx, dm.widthPixels - wPx - marginPx);
         final int fromX = layoutParams.x;
         ValueAnimator anim = ValueAnimator.ofInt(fromX, targetX);
         anim.setDuration(180L);
@@ -266,112 +258,194 @@ public final class VoiceOverlayController {
     }
 
     private int dp(int dp) {
-        float density = appContext.getResources().getDisplayMetrics().density;
-        return Math.round(dp * density);
+        return Math.round(dp * appContext.getResources().getDisplayMetrics().density);
     }
 
     private static int clamp(int val, int min, int max) {
         return Math.max(min, Math.min(max, val));
     }
 
-    /** Custom-drawn glowing voice orb matching Antigravity's live voice pill. */
-    private static final class OrbView extends View {
-        private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    /**
+     * Draws the dark capsule pill with:
+     * - Left: glowing color-shifting orb
+     * - Center: mic / mic-off icon
+     * - Right: red circular X button
+     */
+    private static final class PillView extends View {
+        private final float density;
+        private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint pillBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint orbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint slashPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint redBtnPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint xPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF pillRect = new RectF();
+        private final RectF micBodyRect = new RectF();
+        private final RectF micArcRect = new RectF();
+        private final Path micArcPath = new Path();
+        private final ArgbEvaluator colorEval = new ArgbEvaluator();
 
-        private float pulseScale = 1.0f;
-        private boolean isMuted = false;
-        private ValueAnimator pulseAnim;
+        private boolean muted = false;
+        private String state = "listening";
+        private float animPhase = 0f;
+        private ValueAnimator phaseAnim;
 
-        OrbView(Context context) {
+        PillView(Context context) {
             super(context);
-            ringPaint.setColor(Color.parseColor("#E81B2029"));
-            ringPaint.setStyle(Paint.Style.FILL);
+            density = context.getResources().getDisplayMetrics().density;
 
-            borderPaint.setStyle(Paint.Style.STROKE);
-            borderPaint.setStrokeWidth(context.getResources().getDisplayMetrics().density * 1.5f);
+            pillPaint.setColor(Color.parseColor("#EB1C2028"));
+            pillPaint.setStyle(Paint.Style.FILL);
 
-            slashPaint.setColor(Color.parseColor("#F8FAFC"));
-            slashPaint.setStyle(Paint.Style.STROKE);
-            slashPaint.setStrokeCap(Paint.Cap.ROUND);
-            slashPaint.setStrokeWidth(context.getResources().getDisplayMetrics().density * 2.2f);
+            pillBorderPaint.setColor(Color.parseColor("#2AFFFFFF"));
+            pillBorderPaint.setStyle(Paint.Style.STROKE);
+            pillBorderPaint.setStrokeWidth(1.0f * density);
+
+            iconPaint.setColor(Color.parseColor("#CBD5E1"));
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setStrokeCap(Paint.Cap.ROUND);
+            iconPaint.setStrokeWidth(1.8f * density);
+
+            redBtnPaint.setColor(Color.parseColor("#D63638"));
+            redBtnPaint.setStyle(Paint.Style.FILL);
+
+            xPaint.setColor(Color.WHITE);
+            xPaint.setStyle(Paint.Style.STROKE);
+            xPaint.setStrokeCap(Paint.Cap.ROUND);
+            xPaint.setStrokeWidth(2.0f * density);
         }
 
-        void setMuted(boolean muted) {
-            if (this.isMuted != muted) {
-                this.isMuted = muted;
-                if (muted) {
-                    stopPulse();
-                    pulseScale = 0.92f;
-                } else {
-                    startPulse();
-                }
-                invalidate();
+        void updateState(boolean isMuted, String newState) {
+            this.muted = isMuted;
+            this.state = newState != null ? newState : "listening";
+            if (isMuted) {
+                stopAnim();
+                animPhase = 0f;
+            } else {
+                startAnim();
             }
+            invalidate();
         }
 
-        void startPulse() {
-            if (isMuted || pulseAnim != null) {
+        void startAnim() {
+            if (muted || phaseAnim != null) {
                 return;
             }
-            pulseAnim = ValueAnimator.ofFloat(0.88f, 1.02f);
-            pulseAnim.setDuration(1100L);
-            pulseAnim.setRepeatMode(ValueAnimator.REVERSE);
-            pulseAnim.setRepeatCount(ValueAnimator.INFINITE);
-            pulseAnim.setInterpolator(new AccelerateDecelerateInterpolator());
-            pulseAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            phaseAnim = ValueAnimator.ofFloat(0f, 1f);
+            phaseAnim.setDuration(1800L);
+            phaseAnim.setRepeatMode(ValueAnimator.REVERSE);
+            phaseAnim.setRepeatCount(ValueAnimator.INFINITE);
+            phaseAnim.setInterpolator(new AccelerateDecelerateInterpolator());
+            phaseAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
                 @Override
                 public void onAnimationUpdate(ValueAnimator animation) {
-                    pulseScale = (Float) animation.getAnimatedValue();
+                    animPhase = (Float) animation.getAnimatedValue();
                     invalidate();
                 }
             });
-            pulseAnim.start();
+            phaseAnim.start();
         }
 
-        void stopPulse() {
-            if (pulseAnim != null) {
-                pulseAnim.cancel();
-                pulseAnim = null;
+        void stopAnim() {
+            if (phaseAnim != null) {
+                phaseAnim.cancel();
+                phaseAnim = null;
             }
         }
 
         @Override
         protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            float cx = getWidth() / 2f;
-            float cy = getHeight() / 2f;
-            float outerR = Math.min(cx, cy) - borderPaint.getStrokeWidth();
-            if (outerR <= 0f) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) {
                 return;
             }
 
-            borderPaint.setColor(isMuted
-                    ? Color.parseColor("#CCEF4444")
-                    : Color.parseColor("#44FFFFFF"));
+            float stroke = pillBorderPaint.getStrokeWidth();
+            pillRect.set(stroke, stroke, w - stroke, h - stroke);
+            float radius = (h - 2f * stroke) / 2f;
+            canvas.drawRoundRect(pillRect, radius, radius, pillPaint);
+            canvas.drawRoundRect(pillRect, radius, radius, pillBorderPaint);
 
-            canvas.drawCircle(cx, cy, outerR, ringPaint);
-            canvas.drawCircle(cx, cy, outerR, borderPaint);
+            // 1. Left: Glowing color-shifting orb
+            float orbCx = h * 0.50f;
+            float orbCy = h * 0.50f;
+            float baseOrbR = h * 0.25f;
+            float pulseScale = muted ? 0.92f : (0.94f + 0.10f * animPhase);
+            float orbR = baseOrbR * pulseScale;
 
-            float orbR = outerR * 0.64f * pulseScale;
-            int[] colors = isMuted
-                    ? new int[]{Color.parseColor("#94A3B8"), Color.parseColor("#475569"), Color.parseColor("#334155")}
-                    : new int[]{Color.parseColor("#93C5FD"), Color.parseColor("#3B82F6"), Color.parseColor("#1D4ED8")};
+            int cLight;
+            int cMid;
+            int cDark;
+            int glowColor;
+            if (muted) {
+                cLight = Color.parseColor("#94A3B8");
+                cMid = Color.parseColor("#64748B");
+                cDark = Color.parseColor("#334155");
+                glowColor = Color.parseColor("#2264748B");
+            } else if ("connecting".equals(state)) {
+                cLight = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#FDE68A"), Color.parseColor("#93C5FD"));
+                cMid = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#F59E0B"), Color.parseColor("#3B82F6"));
+                cDark = Color.parseColor("#B45309");
+                glowColor = Color.parseColor("#55F59E0B");
+            } else if ("speaking".equals(state)) {
+                cLight = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#67E8F9"), Color.parseColor("#C4B5FD"));
+                cMid = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#06B6D4"), Color.parseColor("#8B5CF6"));
+                cDark = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#0E7490"), Color.parseColor("#5B21B6"));
+                glowColor = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#6606B6D4"), Color.parseColor("#668B5CF6"));
+            } else {
+                // Listening: shifts smoothly between bright sky blue and vibrant indigo-cyan
+                cLight = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#93C5FD"), Color.parseColor("#67E8F9"));
+                cMid = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#3B82F6"), Color.parseColor("#6366F1"));
+                cDark = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#1D4ED8"), Color.parseColor("#3730A3"));
+                glowColor = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#553B82F6"), Color.parseColor("#556366F1"));
+            }
+
+            float glowR = orbR * 1.85f;
+            glowPaint.setShader(new RadialGradient(
+                    orbCx, orbCy, glowR,
+                    new int[]{glowColor, Color.TRANSPARENT},
+                    new float[]{0.2f, 1f},
+                    Shader.TileMode.CLAMP));
+            canvas.drawCircle(orbCx, orbCy, glowR, glowPaint);
+
             orbPaint.setShader(new RadialGradient(
-                    cx - orbR * 0.2f,
-                    cy - orbR * 0.2f,
-                    orbR * 1.15f,
-                    colors,
+                    orbCx - orbR * 0.22f, orbCy - orbR * 0.22f, orbR * 1.15f,
+                    new int[]{cLight, cMid, cDark},
                     new float[]{0f, 0.55f, 1f},
                     Shader.TileMode.CLAMP));
-            canvas.drawCircle(cx, cy, orbR, orbPaint);
+            canvas.drawCircle(orbCx, orbCy, orbR, orbPaint);
 
-            if (isMuted) {
-                float d = orbR * 0.48f;
-                canvas.drawLine(cx - d, cy - d, cx + d, cy + d, slashPaint);
+            // 2. Center: Mic / Mic-off icon
+            float micCx = w * 0.54f;
+            float micCy = h * 0.50f;
+            float mw = 3.2f * density;
+            float mh = 5.0f * density;
+            iconPaint.setColor(muted ? Color.parseColor("#F87171") : Color.parseColor("#CBD5E1"));
+            micBodyRect.set(micCx - mw, micCy - mh - 1.5f * density, micCx + mw, micCy + mh - 1.5f * density);
+            canvas.drawRoundRect(micBodyRect, mw, mw, iconPaint);
+
+            float arcR = 5.6f * density;
+            micArcRect.set(micCx - arcR, micCy - arcR + 0.5f * density, micCx + arcR, micCy + arcR + 0.5f * density);
+            micArcPath.reset();
+            micArcPath.addArc(micArcRect, 0f, 180f);
+            canvas.drawPath(micArcPath, iconPaint);
+            canvas.drawLine(micCx, micCy + arcR + 0.5f * density, micCx, micCy + arcR + 3.2f * density, iconPaint);
+            if (muted) {
+                float s = 6.5f * density;
+                canvas.drawLine(micCx - s, micCy - s, micCx + s, micCy + s, iconPaint);
             }
+
+            // 3. Right: Red circular X button
+            float redR = (h - 10f * density) / 2f;
+            float redCx = w - redR - 5f * density;
+            float redCy = h * 0.50f;
+            canvas.drawCircle(redCx, redCy, redR, redBtnPaint);
+            float xr = 5.2f * density;
+            canvas.drawLine(redCx - xr, redCy - xr, redCx + xr, redCy + xr, xPaint);
+            canvas.drawLine(redCx + xr, redCy - xr, redCx - xr, redCy + xr, xPaint);
         }
     }
 }

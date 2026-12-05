@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag (e.g. v2.38.0.2)'
+        description: 'Release Tag (e.g. v2.38.0.3)'
         required: false
-        default: 'v2.38.0.2'
+        default: 'v2.38.0.3'
       draft:
         description: 'Create Draft Release'
         type: boolean
@@ -151,7 +151,7 @@ jobs:
 
             ---
 
-            ### What's New in v2.38.0.2 (Antigravity 2.38.0)
+            ### What's New in v2.38.0.3 (Antigravity 2.38.0)
 
             * **Upstream Antigravity 2.38.0:** Updated `language_server` (`2.38.0-6251994718011392`) and embedded web UI assets with automated patch verification.
             * **Conversation Scroll & Web UI Performance:** Fixed `web_optimizations` scroll/turn selectors (`contain: layout style`, removed `.agy-sidebar-row` `content-visibility: auto`, disabled full-viewport `mask-image` alpha passes, and stripped `.home-greeting-frosted` mobile blurs). Added `patch_main.py` passes to hoist `CustomMarkdown` static `<style>`/`has()` rules into `<head>`, optimize `IIb()` scroll distance checks, tune upward pagination batches (`8..15` steps), coordinate `cEb`/`cQ` `overflowAnchor` restoration, and scope patch `MutationObserver`s off chat streaming.
@@ -168,4 +168,4 @@ jobs:
             ---
 
             > [!NOTE]
-            > **Seamless Upgrades:** Built with the consistent embedded signing keystore (`APP_VERSION_CODE=2380002`). You can install this update directly over previous v2.x/v3.x releases without uninstalling or losing local projects.
+            > **Seamless Upgrades:** Built with the consistent embedded signing keystore (`APP_VERSION_CODE=2380003`). You can install this update directly over previous v2.x/v3.x releases without uninstalling or losing local projects.

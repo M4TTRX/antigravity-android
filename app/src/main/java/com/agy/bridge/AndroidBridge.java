@@ -210,7 +210,7 @@ public final class AndroidBridge {
 
     /** Reports live voice session state so MainActivity can show/sync the floating overlay. */
     @JavascriptInterface
-    public void onVoiceStateChanged(String token, final boolean active, final boolean muted) {
+    public void onVoiceStateChanged(String token, final boolean active, final boolean muted, final String state) {
         if (!matchesNativeBridgeToken(token)) {
             return;
         }
@@ -219,7 +219,7 @@ public final class AndroidBridge {
             act.runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    act.onVoiceStateChanged(active, muted);
+                    act.onVoiceStateChanged(active, muted, state);
                 }
             });
         }

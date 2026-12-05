@@ -101,6 +101,7 @@ public class MainActivity extends Activity
     private VoiceOverlayController voiceOverlay;
     private boolean voiceActive = false;
     private boolean voiceMuted = false;
+    private String voiceState = "listening";
     private boolean overlayPermissionPrompted = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -576,7 +577,7 @@ public class MainActivity extends Activity
             }
         }
         if (voiceActive && !destroying) {
-            ensureVoiceOverlay().show(voiceMuted);
+            ensureVoiceOverlay().show(voiceMuted, voiceState);
         }
         super.onStop();
     }
@@ -812,9 +813,10 @@ public class MainActivity extends Activity
     }
 
     /** Called from AndroidBridge on main thread when JS live-voice state changes. */
-    public void onVoiceStateChanged(boolean active, boolean muted) {
+    public void onVoiceStateChanged(boolean active, boolean muted, String state) {
         this.voiceActive = active;
         this.voiceMuted = muted;
+        this.voiceState = state != null ? state : "listening";
         if (!active) {
             if (voiceOverlay != null) {
                 voiceOverlay.hide();
@@ -822,9 +824,9 @@ public class MainActivity extends Activity
             return;
         }
         if (!sInForeground && !destroying) {
-            ensureVoiceOverlay().show(muted);
+            ensureVoiceOverlay().show(muted, this.voiceState);
         } else if (voiceOverlay != null && voiceOverlay.isShowing()) {
-            voiceOverlay.setMuted(muted);
+            voiceOverlay.updateState(muted, this.voiceState);
         }
         if (!overlayPermissionPrompted && !VoiceOverlayController.canDrawOverlays(this)) {
             overlayPermissionPrompted = true;
@@ -858,7 +860,7 @@ public class MainActivity extends Activity
                 }
 
                 @Override
-                public void onOrbLongPressed() {
+                public void onMuteTapped() {
                     if (webViewHost != null && webViewHost.getWebView() != null) {
                         webViewHost.getWebView().post(new Runnable() {
                             @Override
@@ -867,6 +869,26 @@ public class MainActivity extends Activity
                                 if (wv != null) {
                                     wv.evaluateJavascript(
                                             "window.__agVoiceOverlay && window.__agVoiceOverlay.toggleMute();",
+                                            null);
+                                }
+                            }
+                        });
+                    }
+                }
+
+                @Override
+                public void onEndTapped() {
+                    if (voiceOverlay != null) {
+                        voiceOverlay.hide();
+                    }
+                    if (webViewHost != null && webViewHost.getWebView() != null) {
+                        webViewHost.getWebView().post(new Runnable() {
+                            @Override
+                            public void run() {
+                                WebView wv = webViewHost.getWebView();
+                                if (wv != null) {
+                                    wv.evaluateJavascript(
+                                            "window.__agVoiceOverlay && window.__agVoiceOverlay.endVoice();",
                                             null);
                                 }
                             }
