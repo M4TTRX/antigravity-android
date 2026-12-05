@@ -74,6 +74,3 @@ src/patches/account_switcher/install.js
 
 bundle iife patches/project_delete_folder.js
 src/patches/project_delete_folder/install.js
-
-bundle iife patches/voice_overlay.js
-src/patches/voice_overlay/install.js
