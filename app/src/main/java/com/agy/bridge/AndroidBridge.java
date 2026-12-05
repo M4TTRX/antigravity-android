@@ -196,6 +196,23 @@ public final class AndroidBridge {
         return MainActivity.isInForeground();
     }
 
+    /** Reports live voice session state so MainActivity can show/sync the floating overlay. */
+    @JavascriptInterface
+    public void onVoiceStateChanged(String token, final boolean active, final boolean muted) {
+        if (!matchesNativeBridgeToken(token)) {
+            return;
+        }
+        final MainActivity act = activityRef != null ? activityRef.get() : MainActivity.activeActivity;
+        if (act != null) {
+            act.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    act.onVoiceStateChanged(active, muted);
+                }
+            });
+        }
+    }
+
     /** Renews the CoreServerService partial wake lock lease for an active JS/agent operation. */
     @JavascriptInterface
     public void acquireWakeLease(String token, long durationMs) {
