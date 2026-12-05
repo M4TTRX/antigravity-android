@@ -100,9 +100,8 @@ public class MainActivity extends Activity
     private boolean destroying = false;
     private VoiceOverlayController voiceOverlay;
     private boolean voiceActive = false;
-    private String voicePillHtml = "";
-    private String voiceHtmlClass = "dark";
-    private String voiceHtmlStyle = "";
+    private boolean voiceMuted = false;
+    private String voiceState = "listening";
     private boolean overlayPermissionPrompted = false;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -578,9 +577,7 @@ public class MainActivity extends Activity
             }
         }
         if (voiceActive && !destroying) {
-            int port = androidBridge != null ? androidBridge.getEnginePort() : 0;
-            String baseUrl = androidBridge != null ? androidBridge.getEngineBaseUrl() : "https://127.0.0.1/";
-            ensureVoiceOverlay().show(port, baseUrl, voicePillHtml, voiceHtmlClass, voiceHtmlStyle);
+            ensureVoiceOverlay().show(voiceMuted, voiceState);
         }
         super.onStop();
     }
@@ -815,19 +812,12 @@ public class MainActivity extends Activity
         }
     }
 
-    /** Called from AndroidBridge on main thread when JS live-voice pill HTML/theme updates. */
+    /** Called from AndroidBridge on main thread when JS live-voice state updates. */
     public void onVoicePillUpdated(boolean active, boolean muted,
                                    String pillHtml, String htmlClass, String htmlStyle) {
         this.voiceActive = active;
-        if (pillHtml != null) {
-            this.voicePillHtml = pillHtml;
-        }
-        if (htmlClass != null) {
-            this.voiceHtmlClass = htmlClass;
-        }
-        if (htmlStyle != null) {
-            this.voiceHtmlStyle = htmlStyle;
-        }
+        this.voiceMuted = muted;
+        this.voiceState = muted ? "muted" : "listening";
         if (!active) {
             if (voiceOverlay != null) {
                 voiceOverlay.hide();
@@ -835,11 +825,9 @@ public class MainActivity extends Activity
             return;
         }
         if (!sInForeground && !destroying) {
-            int port = androidBridge != null ? androidBridge.getEnginePort() : 0;
-            String baseUrl = androidBridge != null ? androidBridge.getEngineBaseUrl() : "https://127.0.0.1/";
-            ensureVoiceOverlay().show(port, baseUrl, this.voicePillHtml, this.voiceHtmlClass, this.voiceHtmlStyle);
+            ensureVoiceOverlay().show(this.voiceMuted, this.voiceState);
         } else if (voiceOverlay != null && voiceOverlay.isShowing()) {
-            voiceOverlay.updateContent(this.voicePillHtml, this.voiceHtmlClass, this.voiceHtmlStyle);
+            voiceOverlay.updateState(this.voiceMuted, this.voiceState);
         }
         if (!overlayPermissionPrompted && !VoiceOverlayController.canDrawOverlays(this)) {
             overlayPermissionPrompted = true;
