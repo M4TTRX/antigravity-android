@@ -211,6 +211,13 @@ public final class AndroidBridge {
     /** Reports live voice session state so MainActivity can show/sync the floating overlay. */
     @JavascriptInterface
     public void onVoiceStateChanged(String token, final boolean active, final boolean muted, final String state) {
+        onVoicePillUpdated(token, active, muted, "", "", "");
+    }
+
+    /** Reports extracted live voice pill HTML + theme attributes to mirror in the floating overlay. */
+    @JavascriptInterface
+    public void onVoicePillUpdated(String token, final boolean active, final boolean muted,
+                                   final String pillHtml, final String htmlClass, final String htmlStyle) {
         if (!matchesNativeBridgeToken(token)) {
             return;
         }
@@ -219,7 +226,7 @@ public final class AndroidBridge {
             act.runOnUiThread(new Runnable() {
                 @Override
                 public void run() {
-                    act.onVoiceStateChanged(active, muted, state);
+                    act.onVoicePillUpdated(active, muted, pillHtml, htmlClass, htmlStyle);
                 }
             });
         }

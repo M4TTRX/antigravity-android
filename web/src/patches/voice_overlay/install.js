@@ -1,17 +1,22 @@
 /**
- * patches/voice_overlay/install.js - Tracks the active live-voice pill in the DOM
- * and syncs active/muted/state to AndroidBridge.onVoiceStateChanged so the native
- * floating overlay pill mirrors the in-app orb colors and controls.
+ * patches/voice_overlay/install.js - Extracts the live [data-testid="voice-pill"]
+ * DOM + theme attributes from the WebView and syncs them to AndroidBridge so the
+ * floating overlay renders the exact in-app voice pill UI, icons, and colors.
  */
 var global = typeof window !== 'undefined' ? window : this;
 if (!global.__AG_VOICE_OVERLAY_INSTALLED__) {
   global.__AG_VOICE_OVERLAY_INSTALLED__ = true;
 
-  var lastKey = null;
+  var lastPayloadKey = null;
   var checkScheduled = false;
 
   function getBridge() {
     return global.Android || global.AndroidBridge || null;
+  }
+
+  function findVoicePill() {
+    if (typeof document === 'undefined') return null;
+    return document.querySelector('[data-testid="voice-pill"]');
   }
 
   function findMuteButton() {
@@ -24,40 +29,29 @@ if (!global.__AG_VOICE_OVERLAY_INSTALLED__) {
     return document.querySelector('[data-testid="voice-end-button"]');
   }
 
-  function detectVoiceState(active, muted) {
-    if (!active) return 'off';
-    if (muted) return 'muted';
-    var statusSlot = document.querySelector('[data-testid="voice-status-slot"]');
-    if (statusSlot) {
-      var txt = (statusSlot.textContent || '').toLowerCase();
-      if (txt.indexOf('connect') !== -1) return 'connecting';
-      if (txt.indexOf('speak') !== -1 || txt.indexOf('reply') !== -1 || txt.indexOf('talk') !== -1) {
-        return 'speaking';
-      }
-    }
-    var speedReveal = document.querySelector('[data-testid="voice-speed-reveal"]');
-    if (speedReveal && speedReveal.className && String(speedReveal.className).indexOf('grid-cols-[0fr]') !== -1) {
-      return 'connecting';
-    }
-    return 'listening';
-  }
-
   function syncVoiceState() {
     checkScheduled = false;
-    var btn = findMuteButton();
-    var active = !!btn;
-    var muted = active ? (btn.getAttribute('aria-pressed') === 'true') : false;
-    var state = detectVoiceState(active, muted);
-    var key = active + ':' + muted + ':' + state;
-    if (key === lastKey) {
+    var muteBtn = findMuteButton();
+    var pill = findVoicePill();
+    var active = !!(muteBtn || pill);
+    var muted = muteBtn ? (muteBtn.getAttribute('aria-pressed') === 'true') : false;
+    var pillHtml = active && pill ? pill.outerHTML : '';
+    var rootEl = typeof document !== 'undefined' ? document.documentElement : null;
+    var htmlClass = rootEl ? (rootEl.className || '') : '';
+    var htmlStyle = rootEl ? (rootEl.getAttribute('style') || '') : '';
+    var payloadKey = active + '|' + muted + '|' + htmlClass + '|' + pillHtml;
+
+    if (payloadKey === lastPayloadKey) {
       return;
     }
-    lastKey = key;
+    lastPayloadKey = payloadKey;
     try {
       var bridge = getBridge();
       var token = global.__AG_NATIVE_BRIDGE_TOKEN__ || '';
-      if (bridge && typeof bridge.onVoiceStateChanged === 'function') {
-        bridge.onVoiceStateChanged(token, active, muted, state);
+      if (bridge && typeof bridge.onVoicePillUpdated === 'function') {
+        bridge.onVoicePillUpdated(token, active, muted, pillHtml, htmlClass, htmlStyle);
+      } else if (bridge && typeof bridge.onVoiceStateChanged === 'function') {
+        bridge.onVoiceStateChanged(token, active, muted, muted ? 'muted' : 'listening');
       }
     } catch (ignored) {}
   }
@@ -98,8 +92,9 @@ if (!global.__AG_VOICE_OVERLAY_INSTALLED__) {
     observer.observe(document.body, {
       childList: true,
       subtree: true,
+      characterData: true,
       attributes: true,
-      attributeFilter: ['aria-pressed', 'data-testid', 'class']
+      attributeFilter: ['aria-pressed', 'data-testid', 'class', 'style']
     });
     syncVoiceState();
   }

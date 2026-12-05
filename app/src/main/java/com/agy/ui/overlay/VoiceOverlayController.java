@@ -1,16 +1,10 @@
 package com.agy.ui.overlay;
 
-import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
+import android.annotation.SuppressLint;
 import android.content.Context;
-import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.Paint;
-import android.graphics.Path;
 import android.graphics.PixelFormat;
-import android.graphics.RadialGradient;
-import android.graphics.RectF;
-import android.graphics.Shader;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -22,18 +16,23 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.WindowManager;
-import android.view.animation.AccelerateDecelerateInterpolator;
 import android.view.animation.DecelerateInterpolator;
+import android.webkit.JavascriptInterface;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+
+import org.json.JSONObject;
 
 /**
- * Floating draggable live-voice pill matching the in-app voice pill UI:
- * [ Color-shifting Orb (tap -> return to app) | Mic (tap -> mute) | Red X (tap -> end) ].
+ * Floating draggable overlay that hosts a transparent WebView rendering the exact
+ * extracted [data-testid="voice-pill"] HTML + Tailwind/Jetbox CSS from the app.
  */
 public final class VoiceOverlayController {
 
     private static final String TAG = "VoiceOverlay";
-    private static final int PILL_WIDTH_DP = 152;
-    private static final int PILL_HEIGHT_DP = 54;
+    private static final int OVERLAY_WIDTH_DP = 176;
+    private static final int OVERLAY_HEIGHT_DP = 48;
     private static final int EDGE_MARGIN_DP = 12;
 
     public interface Listener {
@@ -47,11 +46,16 @@ public final class VoiceOverlayController {
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final Listener listener;
 
-    private PillView pillView;
+    private DragFrameLayout container;
+    private WebView overlayWebView;
     private WindowManager.LayoutParams layoutParams;
     private boolean showing = false;
-    private boolean muted = false;
-    private String voiceState = "listening";
+    private boolean pageLoaded = false;
+
+    private String lastBaseUrl = "https://127.0.0.1/";
+    private String lastPillHtml = "";
+    private String lastHtmlClass = "dark";
+    private String lastHtmlStyle = "";
 
     public VoiceOverlayController(Context context, Listener listener) {
         this.appContext = context.getApplicationContext();
@@ -70,24 +74,34 @@ public final class VoiceOverlayController {
         }
     }
 
-    public void show(final boolean isMuted, final String state) {
+    public void show(final String baseUrl, final String pillHtml,
+                     final String htmlClass, final String htmlStyle) {
         runOnMain(new Runnable() {
             @Override
             public void run() {
-                muted = isMuted;
-                voiceState = state != null ? state : "listening";
+                if (baseUrl != null && !baseUrl.isEmpty()) {
+                    lastBaseUrl = baseUrl.endsWith("/") ? baseUrl : (baseUrl + "/");
+                }
+                if (pillHtml != null) {
+                    lastPillHtml = pillHtml;
+                }
+                if (htmlClass != null) {
+                    lastHtmlClass = htmlClass;
+                }
+                if (htmlStyle != null) {
+                    lastHtmlStyle = htmlStyle;
+                }
+
                 if (showing) {
-                    if (pillView != null) {
-                        pillView.updateState(muted, voiceState);
-                    }
+                    pushUpdateToWebView();
                     return;
                 }
                 if (windowManager == null || !canDrawOverlays(appContext)) {
                     return;
                 }
                 try {
-                    int wPx = dp(PILL_WIDTH_DP);
-                    int hPx = dp(PILL_HEIGHT_DP);
+                    int wPx = dp(OVERLAY_WIDTH_DP);
+                    int hPx = dp(OVERLAY_HEIGHT_DP);
                     int marginPx = dp(EDGE_MARGIN_DP);
                     DisplayMetrics dm = appContext.getResources().getDisplayMetrics();
                     int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -102,16 +116,46 @@ public final class VoiceOverlayController {
                     layoutParams.x = Math.max(marginPx, dm.widthPixels - wPx - marginPx);
                     layoutParams.y = Math.max(marginPx, dm.heightPixels / 3);
 
-                    pillView = new PillView(appContext);
-                    pillView.updateState(muted, voiceState);
-                    attachTouchHandler(pillView, wPx, hPx, marginPx);
+                    container = new DragFrameLayout(appContext);
+                    overlayWebView = buildOverlayWebView();
+                    container.addView(overlayWebView, new FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT));
 
-                    windowManager.addView(pillView, layoutParams);
+                    pageLoaded = false;
+                    overlayWebView.loadDataWithBaseURL(
+                            lastBaseUrl,
+                            buildShellHtml(lastHtmlClass, lastHtmlStyle, lastPillHtml),
+                            "text/html",
+                            "UTF-8",
+                            null);
+                    pageLoaded = true;
+
+                    windowManager.addView(container, layoutParams);
                     showing = true;
-                    pillView.startAnim();
                 } catch (Throwable t) {
                     Log.w(TAG, "Failed to show voice overlay: " + t.getMessage());
                     cleanupView();
+                }
+            }
+        });
+    }
+
+    public void updateContent(final String pillHtml, final String htmlClass, final String htmlStyle) {
+        runOnMain(new Runnable() {
+            @Override
+            public void run() {
+                if (pillHtml != null) {
+                    lastPillHtml = pillHtml;
+                }
+                if (htmlClass != null) {
+                    lastHtmlClass = htmlClass;
+                }
+                if (htmlStyle != null) {
+                    lastHtmlStyle = htmlStyle;
+                }
+                if (showing) {
+                    pushUpdateToWebView();
                 }
             }
         });
@@ -126,98 +170,94 @@ public final class VoiceOverlayController {
         });
     }
 
-    public void updateState(final boolean isMuted, final String state) {
-        runOnMain(new Runnable() {
-            @Override
-            public void run() {
-                muted = isMuted;
-                voiceState = state != null ? state : "listening";
-                if (pillView != null) {
-                    pillView.updateState(muted, voiceState);
-                }
-            }
-        });
-    }
-
     public boolean isShowing() {
         return showing;
     }
 
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
+    private WebView buildOverlayWebView() {
+        WebView wv = new WebView(appContext);
+        wv.setBackgroundColor(Color.TRANSPARENT);
+        wv.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        wv.setVerticalScrollBarEnabled(false);
+        wv.setHorizontalScrollBarEnabled(false);
+
+        WebSettings ws = wv.getSettings();
+        ws.setJavaScriptEnabled(true);
+        ws.setDomStorageEnabled(false);
+        ws.setAllowFileAccess(false);
+        ws.setAllowContentAccess(false);
+
+        wv.addJavascriptInterface(new OverlayJsBridge(), "AgyOverlayBridge");
+        return wv;
+    }
+
+    private void pushUpdateToWebView() {
+        if (overlayWebView == null || !pageLoaded) {
+            return;
+        }
+        try {
+            String js = "window.__setOverlayPill && window.__setOverlayPill("
+                    + JSONObject.quote(lastPillHtml) + ","
+                    + JSONObject.quote(lastHtmlClass) + ","
+                    + JSONObject.quote(lastHtmlStyle) + ");";
+            overlayWebView.evaluateJavascript(js, null);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private String buildShellHtml(String htmlClass, String htmlStyle, String initialPillHtml) {
+        String safeClass = htmlClass != null ? htmlClass.replace("\"", "") : "dark";
+        String safeStyle = htmlStyle != null ? htmlStyle.replace("\"", "'") : "";
+        String initialQuoted = JSONObject.quote(initialPillHtml != null ? initialPillHtml : "");
+        return "<!doctype html>"
+                + "<html class=\"" + safeClass + "\" style=\"" + safeStyle + "\">"
+                + "<head><meta charset=\"UTF-8\">"
+                + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1.0\">"
+                + "<link rel=\"stylesheet\" href=\"./jetbox.css\">"
+                + "<link rel=\"stylesheet\" href=\"./compiled_tailwind.css\">"
+                + "<style>"
+                + "html,body{background:transparent!important;margin:0;padding:0;width:100%;height:100%;overflow:hidden;display:flex;align-items:center;justify-content:flex-end;}"
+                + "#overlay-root{display:inline-flex;align-items:center;padding:4px;filter:drop-shadow(0 4px 12px rgba(0,0,0,0.45));}"
+                + "</style></head>"
+                + "<body><div id=\"overlay-root\"></div>"
+                + "<script>"
+                + "window.__setOverlayPill=function(html,cls,sty){"
+                + "try{var r=document.documentElement;if(cls!=null)r.className=cls;if(sty!=null)r.setAttribute('style',sty);"
+                + "var root=document.getElementById('overlay-root');if(root)root.innerHTML=html||'';}catch(e){}"
+                + "};"
+                + "window.__setOverlayPill(" + initialQuoted + ",null,null);"
+                + "document.addEventListener('click',function(e){"
+                + "var t=e.target;"
+                + "if(t&&t.closest&&t.closest('[data-testid=\"voice-mute-button\"]')){e.preventDefault();AgyOverlayBridge.onMute();return;}"
+                + "if(t&&t.closest&&t.closest('[data-testid=\"voice-end-button\"]')){e.preventDefault();AgyOverlayBridge.onEnd();return;}"
+                + "AgyOverlayBridge.onReturn();"
+                + "},true);"
+                + "</script></body></html>";
+    }
+
     private void cleanupView() {
-        if (pillView != null) {
-            pillView.stopAnim();
+        if (container != null) {
             if (showing && windowManager != null) {
                 try {
-                    windowManager.removeViewImmediate(pillView);
+                    windowManager.removeViewImmediate(container);
                 } catch (Throwable ignored) {
                 }
             }
+            container.removeAllViews();
         }
-        pillView = null;
+        if (overlayWebView != null) {
+            try {
+                overlayWebView.stopLoading();
+                overlayWebView.destroy();
+            } catch (Throwable ignored) {
+            }
+        }
+        container = null;
+        overlayWebView = null;
         layoutParams = null;
         showing = false;
-    }
-
-    private void attachTouchHandler(final PillView view, final int wPx, final int hPx, final int marginPx) {
-        final int touchSlop = ViewConfiguration.get(appContext).getScaledTouchSlop();
-        view.setOnTouchListener(new View.OnTouchListener() {
-            private int startX, startY;
-            private float downRawX, downRawY, downLocalX;
-            private boolean moved = false;
-
-            @Override
-            public boolean onTouch(View v, MotionEvent event) {
-                if (layoutParams == null || windowManager == null) {
-                    return false;
-                }
-                switch (event.getActionMasked()) {
-                    case MotionEvent.ACTION_DOWN:
-                        startX = layoutParams.x;
-                        startY = layoutParams.y;
-                        downRawX = event.getRawX();
-                        downRawY = event.getRawY();
-                        downLocalX = event.getX();
-                        moved = false;
-                        return true;
-
-                    case MotionEvent.ACTION_MOVE:
-                        float dx = event.getRawX() - downRawX;
-                        float dy = event.getRawY() - downRawY;
-                        if (!moved && (dx * dx + dy * dy) > (touchSlop * touchSlop)) {
-                            moved = true;
-                        }
-                        if (moved) {
-                            DisplayMetrics dm = appContext.getResources().getDisplayMetrics();
-                            layoutParams.x = clamp(Math.round(startX + dx), 0, Math.max(0, dm.widthPixels - wPx));
-                            layoutParams.y = clamp(Math.round(startY + dy), marginPx, Math.max(marginPx, dm.heightPixels - hPx - marginPx));
-                            try {
-                                windowManager.updateViewLayout(v, layoutParams);
-                            } catch (Throwable ignored) {
-                            }
-                        }
-                        return true;
-
-                    case MotionEvent.ACTION_UP:
-                    case MotionEvent.ACTION_CANCEL:
-                        if (moved) {
-                            snapToEdge(v, wPx, marginPx);
-                        } else if (event.getActionMasked() == MotionEvent.ACTION_UP && listener != null) {
-                            int width = v.getWidth();
-                            if (downLocalX < width * 0.38f) {
-                                listener.onOrbTapped();
-                            } else if (downLocalX < width * 0.68f) {
-                                listener.onMuteTapped();
-                            } else {
-                                listener.onEndTapped();
-                            }
-                        }
-                        return true;
-
-                    default:
-                        return false;
-                }
-            }
-        });
+        pageLoaded = false;
     }
 
     private void snapToEdge(final View view, int wPx, int marginPx) {
@@ -265,187 +305,107 @@ public final class VoiceOverlayController {
         return Math.max(min, Math.min(max, val));
     }
 
-    /**
-     * Draws the dark capsule pill with:
-     * - Left: glowing color-shifting orb
-     * - Center: mic / mic-off icon
-     * - Right: red circular X button
-     */
-    private static final class PillView extends View {
-        private final float density;
-        private final Paint pillPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint pillBorderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint orbPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint redBtnPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint xPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF pillRect = new RectF();
-        private final RectF micBodyRect = new RectF();
-        private final RectF micArcRect = new RectF();
-        private final Path micArcPath = new Path();
-        private final ArgbEvaluator colorEval = new ArgbEvaluator();
-
-        private boolean muted = false;
-        private String state = "listening";
-        private float animPhase = 0f;
-        private ValueAnimator phaseAnim;
-
-        PillView(Context context) {
-            super(context);
-            density = context.getResources().getDisplayMetrics().density;
-
-            pillPaint.setColor(Color.parseColor("#EB1C2028"));
-            pillPaint.setStyle(Paint.Style.FILL);
-
-            pillBorderPaint.setColor(Color.parseColor("#2AFFFFFF"));
-            pillBorderPaint.setStyle(Paint.Style.STROKE);
-            pillBorderPaint.setStrokeWidth(1.0f * density);
-
-            iconPaint.setColor(Color.parseColor("#CBD5E1"));
-            iconPaint.setStyle(Paint.Style.STROKE);
-            iconPaint.setStrokeCap(Paint.Cap.ROUND);
-            iconPaint.setStrokeWidth(1.8f * density);
-
-            redBtnPaint.setColor(Color.parseColor("#D63638"));
-            redBtnPaint.setStyle(Paint.Style.FILL);
-
-            xPaint.setColor(Color.WHITE);
-            xPaint.setStyle(Paint.Style.STROKE);
-            xPaint.setStrokeCap(Paint.Cap.ROUND);
-            xPaint.setStrokeWidth(2.0f * density);
-        }
-
-        void updateState(boolean isMuted, String newState) {
-            this.muted = isMuted;
-            this.state = newState != null ? newState : "listening";
-            if (isMuted) {
-                stopAnim();
-                animPhase = 0f;
-            } else {
-                startAnim();
-            }
-            invalidate();
-        }
-
-        void startAnim() {
-            if (muted || phaseAnim != null) {
-                return;
-            }
-            phaseAnim = ValueAnimator.ofFloat(0f, 1f);
-            phaseAnim.setDuration(1800L);
-            phaseAnim.setRepeatMode(ValueAnimator.REVERSE);
-            phaseAnim.setRepeatCount(ValueAnimator.INFINITE);
-            phaseAnim.setInterpolator(new AccelerateDecelerateInterpolator());
-            phaseAnim.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+    private final class OverlayJsBridge {
+        @JavascriptInterface
+        public void onMute() {
+            runOnMain(new Runnable() {
                 @Override
-                public void onAnimationUpdate(ValueAnimator animation) {
-                    animPhase = (Float) animation.getAnimatedValue();
-                    invalidate();
+                public void run() {
+                    if (listener != null) listener.onMuteTapped();
                 }
             });
-            phaseAnim.start();
         }
 
-        void stopAnim() {
-            if (phaseAnim != null) {
-                phaseAnim.cancel();
-                phaseAnim = null;
+        @JavascriptInterface
+        public void onEnd() {
+            runOnMain(new Runnable() {
+                @Override
+                public void run() {
+                    if (listener != null) listener.onEndTapped();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void onReturn() {
+            runOnMain(new Runnable() {
+                @Override
+                public void run() {
+                    if (listener != null) listener.onOrbTapped();
+                }
+            });
+        }
+    }
+
+    /** Intercepts drag gestures to move the floating window while passing taps to the WebView. */
+    private final class DragFrameLayout extends FrameLayout {
+        private final int touchSlop;
+        private final int wPx;
+        private final int hPx;
+        private final int marginPx;
+        private int startX, startY;
+        private float downRawX, downRawY;
+        private boolean dragging = false;
+
+        DragFrameLayout(Context context) {
+            super(context);
+            touchSlop = ViewConfiguration.get(context).getScaledTouchSlop();
+            wPx = dp(OVERLAY_WIDTH_DP);
+            hPx = dp(OVERLAY_HEIGHT_DP);
+            marginPx = dp(EDGE_MARGIN_DP);
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (layoutParams == null || windowManager == null) {
+                return false;
+            }
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startX = layoutParams.x;
+                    startY = layoutParams.y;
+                    downRawX = ev.getRawX();
+                    downRawY = ev.getRawY();
+                    dragging = false;
+                    return false;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = ev.getRawX() - downRawX;
+                    float dy = ev.getRawY() - downRawY;
+                    if ((dx * dx + dy * dy) > (touchSlop * touchSlop)) {
+                        dragging = true;
+                        return true;
+                    }
+                    return false;
+                default:
+                    return false;
             }
         }
 
         @Override
-        protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-            float w = getWidth();
-            float h = getHeight();
-            if (w <= 0f || h <= 0f) {
-                return;
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (!dragging || layoutParams == null || windowManager == null) {
+                return super.onTouchEvent(ev);
             }
-
-            float stroke = pillBorderPaint.getStrokeWidth();
-            pillRect.set(stroke, stroke, w - stroke, h - stroke);
-            float radius = (h - 2f * stroke) / 2f;
-            canvas.drawRoundRect(pillRect, radius, radius, pillPaint);
-            canvas.drawRoundRect(pillRect, radius, radius, pillBorderPaint);
-
-            // 1. Left: Glowing color-shifting orb
-            float orbCx = h * 0.50f;
-            float orbCy = h * 0.50f;
-            float baseOrbR = h * 0.25f;
-            float pulseScale = muted ? 0.92f : (0.94f + 0.10f * animPhase);
-            float orbR = baseOrbR * pulseScale;
-
-            int cLight;
-            int cMid;
-            int cDark;
-            int glowColor;
-            if (muted) {
-                cLight = Color.parseColor("#94A3B8");
-                cMid = Color.parseColor("#64748B");
-                cDark = Color.parseColor("#334155");
-                glowColor = Color.parseColor("#2264748B");
-            } else if ("connecting".equals(state)) {
-                cLight = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#FDE68A"), Color.parseColor("#93C5FD"));
-                cMid = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#F59E0B"), Color.parseColor("#3B82F6"));
-                cDark = Color.parseColor("#B45309");
-                glowColor = Color.parseColor("#55F59E0B");
-            } else if ("speaking".equals(state)) {
-                cLight = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#67E8F9"), Color.parseColor("#C4B5FD"));
-                cMid = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#06B6D4"), Color.parseColor("#8B5CF6"));
-                cDark = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#0E7490"), Color.parseColor("#5B21B6"));
-                glowColor = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#6606B6D4"), Color.parseColor("#668B5CF6"));
-            } else {
-                // Listening: shifts smoothly between bright sky blue and vibrant indigo-cyan
-                cLight = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#93C5FD"), Color.parseColor("#67E8F9"));
-                cMid = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#3B82F6"), Color.parseColor("#6366F1"));
-                cDark = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#1D4ED8"), Color.parseColor("#3730A3"));
-                glowColor = (Integer) colorEval.evaluate(animPhase, Color.parseColor("#553B82F6"), Color.parseColor("#556366F1"));
+            switch (ev.getActionMasked()) {
+                case MotionEvent.ACTION_MOVE:
+                    float dx = ev.getRawX() - downRawX;
+                    float dy = ev.getRawY() - downRawY;
+                    DisplayMetrics dm = appContext.getResources().getDisplayMetrics();
+                    layoutParams.x = clamp(Math.round(startX + dx), 0, Math.max(0, dm.widthPixels - wPx));
+                    layoutParams.y = clamp(Math.round(startY + dy), marginPx, Math.max(marginPx, dm.heightPixels - hPx - marginPx));
+                    try {
+                        windowManager.updateViewLayout(this, layoutParams);
+                    } catch (Throwable ignored) {
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    dragging = false;
+                    snapToEdge(this, wPx, marginPx);
+                    return true;
+                default:
+                    return super.onTouchEvent(ev);
             }
-
-            float glowR = orbR * 1.85f;
-            glowPaint.setShader(new RadialGradient(
-                    orbCx, orbCy, glowR,
-                    new int[]{glowColor, Color.TRANSPARENT},
-                    new float[]{0.2f, 1f},
-                    Shader.TileMode.CLAMP));
-            canvas.drawCircle(orbCx, orbCy, glowR, glowPaint);
-
-            orbPaint.setShader(new RadialGradient(
-                    orbCx - orbR * 0.22f, orbCy - orbR * 0.22f, orbR * 1.15f,
-                    new int[]{cLight, cMid, cDark},
-                    new float[]{0f, 0.55f, 1f},
-                    Shader.TileMode.CLAMP));
-            canvas.drawCircle(orbCx, orbCy, orbR, orbPaint);
-
-            // 2. Center: Mic / Mic-off icon
-            float micCx = w * 0.54f;
-            float micCy = h * 0.50f;
-            float mw = 3.2f * density;
-            float mh = 5.0f * density;
-            iconPaint.setColor(muted ? Color.parseColor("#F87171") : Color.parseColor("#CBD5E1"));
-            micBodyRect.set(micCx - mw, micCy - mh - 1.5f * density, micCx + mw, micCy + mh - 1.5f * density);
-            canvas.drawRoundRect(micBodyRect, mw, mw, iconPaint);
-
-            float arcR = 5.6f * density;
-            micArcRect.set(micCx - arcR, micCy - arcR + 0.5f * density, micCx + arcR, micCy + arcR + 0.5f * density);
-            micArcPath.reset();
-            micArcPath.addArc(micArcRect, 0f, 180f);
-            canvas.drawPath(micArcPath, iconPaint);
-            canvas.drawLine(micCx, micCy + arcR + 0.5f * density, micCx, micCy + arcR + 3.2f * density, iconPaint);
-            if (muted) {
-                float s = 6.5f * density;
-                canvas.drawLine(micCx - s, micCy - s, micCx + s, micCy + s, iconPaint);
-            }
-
-            // 3. Right: Red circular X button
-            float redR = (h - 10f * density) / 2f;
-            float redCx = w - redR - 5f * density;
-            float redCy = h * 0.50f;
-            canvas.drawCircle(redCx, redCy, redR, redBtnPaint);
-            float xr = 5.2f * density;
-            canvas.drawLine(redCx - xr, redCy - xr, redCx + xr, redCy + xr, xPaint);
-            canvas.drawLine(redCx + xr, redCy - xr, redCx - xr, redCy + xr, xPaint);
         }
     }
 }
