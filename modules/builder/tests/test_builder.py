@@ -242,6 +242,104 @@ class TestBuilder(unittest.TestCase):
             ]
             self.assertIn("android.service.notification.NotificationListenerService", nls_actions)
 
+    def test_07_phone_mode_manifest_and_assets(self):
+        import hashlib
+        import json
+        import subprocess
+        import xml.etree.ElementTree as ET
+
+        project_root = os.path.abspath(os.path.join(BUILDER_DIR, "..", ".."))
+        android_ns = "{http://schemas.android.com/apk/res/android}"
+
+        phone_permissions = [
+            "com.android.alarm.permission.SET_ALARM",
+            "android.permission.READ_CONTACTS",
+            "android.permission.CALL_PHONE",
+            "android.permission.SEND_SMS",
+            "android.permission.ACCESS_NOTIFICATION_POLICY",
+            "android.permission.WRITE_SETTINGS",
+            "android.permission.VIBRATE",
+        ]
+        assistant_services = [
+            "com.agy.assistant.AgyVoiceInteractionService",
+            "com.agy.assistant.AgyVoiceInteractionSessionService",
+            "com.agy.assistant.AgyRecognitionService",
+        ]
+
+        for mode_name, dev_env, expected_pkg in [("release", "0", "com.agy"), ("dev", "1", "com.agy.dev")]:
+            build_dir = os.path.join(self.tmp_dir, f"build_phone_{mode_name}")
+            subprocess.run(
+                [sys.executable, os.path.join(BUILDER_DIR, "01_gen_config.py"), build_dir],
+                check=True,
+                cwd=project_root,
+                env={**os.environ, "DEV_MODE": dev_env},
+            )
+            manifest_path = os.path.join(build_dir, "AndroidManifest.xml")
+            root = ET.parse(manifest_path).getroot()
+            self.assertEqual(root.attrib.get("package"), expected_pkg)
+
+            uses_sdk = root.find("uses-sdk")
+            self.assertIsNotNone(uses_sdk)
+            self.assertEqual(uses_sdk.attrib.get(android_ns + "minSdkVersion"), "24")
+            self.assertEqual(uses_sdk.attrib.get(android_ns + "targetSdkVersion"), "28")
+
+            uses_perms = {el.attrib.get(android_ns + "name") for el in root.findall("uses-permission")}
+            for perm in phone_permissions:
+                self.assertIn(perm, uses_perms, f"Missing permission {perm} in {mode_name} manifest")
+
+            app_el = root.find("application")
+            self.assertIsNotNone(app_el)
+
+            activities = {el.attrib.get(android_ns + "name"): el for el in app_el.findall("activity")}
+            self.assertIn("com.agy.ui.MainActivity", activities)
+            self.assertEqual(activities["com.agy.ui.MainActivity"].attrib.get(android_ns + "exported"), "false")
+            self.assertIn("com.agy.assistant.AgyAssistActivity", activities)
+
+            services = {el.attrib.get(android_ns + "name"): el for el in app_el.findall("service")}
+            self.assertIn("com.agy.phone.AgyNotificationListenerService", services)
+            for svc in assistant_services:
+                self.assertIn(svc, services, f"Missing assistant service {svc} in {mode_name} manifest")
+
+        plugin_json = os.path.join(project_root, "plugins", "phone", "plugin.json")
+        self.assertTrue(os.path.isfile(plugin_json), "plugins/phone/plugin.json missing")
+        with open(plugin_json, "r", encoding="utf-8") as f:
+            plugin_meta = json.load(f)
+        self.assertEqual(plugin_meta.get("name"), "phone")
+
+        logo_svg = os.path.join(project_root, "plugins", "phone", "assets", "logo.svg")
+        self.assertTrue(os.path.isfile(logo_svg), "plugins/phone/assets/logo.svg missing")
+        with open(logo_svg, "r", encoding="utf-8") as f:
+            self.assertIn("<svg", f.read())
+
+        skill_md = os.path.join(project_root, "plugins", "phone", "skills", "phone", "SKILL.md")
+        self.assertTrue(os.path.isfile(skill_md), "plugins/phone/skills/phone/SKILL.md missing")
+        with open(skill_md, "r", encoding="utf-8") as f:
+            self.assertTrue(f.read().strip(), "plugins/phone/skills/phone/SKILL.md is empty")
+
+        agy_phone = os.path.join(project_root, "env", "overlay", "bin", "agy-phone")
+        self.assertTrue(os.path.isfile(agy_phone), "env/overlay/bin/agy-phone missing")
+        self.assertTrue(os.access(agy_phone, os.X_OK), "env/overlay/bin/agy-phone not executable")
+
+        agents_paths = [
+            os.path.join(project_root, "modules", "core", "seed", "AGENTS.md"),
+            os.path.join(project_root, "config", "AGENTS.md"),
+            os.path.join(project_root, "env", "overlay", "etc", "antigravity", "AGENTS.md"),
+        ]
+        digests = []
+        for path in agents_paths:
+            self.assertTrue(os.path.isfile(path), f"AGENTS.md missing: {path}")
+            with open(path, "rb") as f:
+                digests.append(hashlib.sha256(f.read()).hexdigest())
+        self.assertEqual(len(set(digests)), 1, f"AGENTS.md copies do not match: {dict(zip(agents_paths, digests))}")
+
+        for patch_rel in (
+            os.path.join("web", "generated", "patches", "assistant_bridge.js"),
+            os.path.join("web", "generated", "patches", "phone_assistant_settings.js"),
+        ):
+            patch_path = os.path.join(project_root, patch_rel)
+            self.assertTrue(os.path.isfile(patch_path), f"Missing web patch: {patch_rel}")
+            self.assertGreater(os.path.getsize(patch_path), 0, f"Empty web patch: {patch_rel}")
+
 
 if __name__ == "__main__":
     unittest.main()
