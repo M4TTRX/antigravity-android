@@ -57,6 +57,7 @@ public class MainActivity extends Activity
     private static final int REQUEST_FILE_CHOOSER = 1002;
     private static final int REQUEST_MEDIA_PERMISSIONS = 1003;
     private static final int REQUEST_APP_PERMISSIONS = 1004;
+    public static final int REQUEST_PHONE_PERMISSION = 2004;
     private static final String PERMISSION_POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
     private static final long SPLASH_TIMEOUT_MS = 60000;
     private static final long POLL_STARTUP_INTERVAL_MS = 50;
@@ -1007,6 +1008,31 @@ public class MainActivity extends Activity
         }
     }
 
+    public void requestPhonePermission(final String permission) {
+        if (permission == null || permission.trim().isEmpty()) {
+            return;
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+            return;
+        }
+        final String trimmed = permission.trim();
+        handler.post(new Runnable() {
+            @Override
+            public void run() {
+                if (!destroying && !isFinishing()
+                        && !(Build.VERSION.SDK_INT >= 17 && isDestroyed())) {
+                    try {
+                        if (checkSelfPermission(trimmed) != PackageManager.PERMISSION_GRANTED) {
+                            requestPermissions(new String[]{trimmed}, REQUEST_PHONE_PERMISSION);
+                        }
+                    } catch (Exception e) {
+                        Log.w(TAG, "Failed requesting phone permission: " + trimmed, e);
+                    }
+                }
+            }
+        });
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -1037,6 +1063,17 @@ public class MainActivity extends Activity
                     }
                 }
                 pendingPermissionRequest = null;
+            }
+            return;
+        }
+        if (requestCode == REQUEST_PHONE_PERMISSION) {
+            if (permissions != null && grantResults != null) {
+                for (int i = 0; i < permissions.length && i < grantResults.length; i++) {
+                    boolean granted = grantResults[i] == PackageManager.PERMISSION_GRANTED;
+                    Log.i(TAG, "Phone permission result: " + permissions[i] + " granted=" + granted);
+                }
+            } else {
+                Log.i(TAG, "Phone permission result received");
             }
             return;
         }

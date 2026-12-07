@@ -14,11 +14,13 @@ import org.json.JSONObject;
  */
 public final class GatewayDispatcher {
 
+    private final Context context;
     private final NotificationHandler notificationHandler;
     private final BrowserHandler browserHandler;
     private final PowerHandler powerHandler;
     private final ClipboardHandler clipboardHandler;
     private final DeviceHandler deviceHandler;
+    private final ClockHandler clockHandler;
     private final LogRingBuffer logBuffer;
     private final com.agy.log.CommandHistory commandHistory;
     private final RootBridge rootBridge;
@@ -26,11 +28,14 @@ public final class GatewayDispatcher {
     private final ExecHandler execHandler;
 
     public GatewayDispatcher(Context context, LogRingBuffer logBuffer) {
+        Context appCtx = context != null ? context.getApplicationContext() : null;
+        this.context = appCtx != null ? appCtx : context;
         this.notificationHandler = new NotificationHandler(context);
         this.browserHandler = new BrowserHandler(context);
         this.powerHandler = new PowerHandler(context);
         this.clipboardHandler = new ClipboardHandler(context);
         this.deviceHandler = new DeviceHandler(context);
+        this.clockHandler = new ClockHandler(this.context);
         this.logBuffer = logBuffer;
         this.commandHistory = new com.agy.log.CommandHistory();
         this.rootBridge = RootBridge.getShared(context);
@@ -39,6 +44,9 @@ public final class GatewayDispatcher {
     }
 
     public JSONObject dispatch(String command, JSONObject payload) {
+        if (command == null) {
+            command = "";
+        }
         if (payload == null) {
             payload = new JSONObject();
         }
@@ -109,6 +117,22 @@ public final class GatewayDispatcher {
                     crashResp.put("crash", latest != null ? latest : JSONObject.NULL);
                 } catch (Exception ignored) {}
                 return crashResp;
+            case "phone_status":
+                return PhonePermissionHelper.buildStatusJson(context, rootBridge, shizukuBridge);
+            case "timer_set":
+                return clockHandler.handleTimerSet(payload);
+            case "timer_status":
+                return clockHandler.handleTimerStatus(payload);
+            case "timer_show":
+                return clockHandler.handleTimerShow();
+            case "timer_dismiss":
+                return clockHandler.handleTimerDismiss(payload);
+            case "alarm_set":
+                return clockHandler.handleAlarmSet(payload);
+            case "alarm_show":
+                return clockHandler.handleAlarmShow();
+            case "alarm_dismiss":
+                return clockHandler.handleAlarmDismiss(payload);
             default:
                 JSONObject err = new JSONObject();
                 try {
