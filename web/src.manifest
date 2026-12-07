@@ -74,3 +74,6 @@ src/patches/account_switcher/install.js
 
 bundle iife patches/project_delete_folder.js
 src/patches/project_delete_folder/install.js
+
+bundle iife patches/assistant_bridge.js
+src/patches/assistant_bridge/install.js

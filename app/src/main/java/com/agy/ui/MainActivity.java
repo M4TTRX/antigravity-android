@@ -93,6 +93,7 @@ public class MainActivity extends Activity
     private long pendingResumeBackgroundMs = 0L;
     private boolean pendingResumeWasStopped = false;
     private String pendingNotificationConversationId = null;
+    private String pendingAssistantPayloadId = null;
     private boolean notificationPermissionPrompted = false;
     private long lastSyncedTokenMtime = -1L;
     private String lastAppliedTheme = null;
@@ -259,8 +260,10 @@ public class MainActivity extends Activity
         splashDeadline = System.currentTimeMillis() + SPLASH_TIMEOUT_MS;
         CoreRuntimeState.setStateListener(coreStateCallback);
         com.agy.ui.download.FileDownloader.pruneStalePendingBlobsAsync(this);
+        com.agy.assistant.AssistantPayloadStore.pruneStaleFilesAsync(this);
         com.agy.gateway.handlers.NotificationHandler.ensureChannels(this);
         captureNotificationIntent(getIntent());
+        captureAssistantIntent(getIntent());
         requestAppPermissions();
 
         startCoreService();
@@ -317,6 +320,7 @@ public class MainActivity extends Activity
     @Override
     public void onPageFinished(String url) {
         Log.i(TAG, "onPageFinished " + SensitiveDataRedactor.safeUrl(url));
+        flushPendingAssistantPayload();
     }
 
     @Override
@@ -381,6 +385,7 @@ public class MainActivity extends Activity
         Log.i(TAG, "dismissSplash: fading out splashView (280ms)");
         splash.dismiss();
         flushPendingNotificationConversation();
+        flushPendingAssistantPayload();
         UpdateChecker.checkOnLaunch(this);
     }
 
@@ -437,6 +442,14 @@ public class MainActivity extends Activity
             splash.destroy();
         }
         com.agy.ui.download.FileDownloader.clearPendingTask();
+        if (pendingAssistantPayloadId != null) {
+            com.agy.assistant.AssistantPayload stale =
+                    com.agy.assistant.AssistantPayloadStore.take(pendingAssistantPayloadId);
+            pendingAssistantPayloadId = null;
+            if (stale != null) {
+                com.agy.assistant.AssistantPayloadStore.deleteQuietly(stale.screenshotFile);
+            }
+        }
         AppLifecycle.destroy(handler);
         if (androidBridge != null) {
             androidBridge.setActivity(null);
@@ -467,6 +480,7 @@ public class MainActivity extends Activity
         super.onNewIntent(intent);
         setIntent(intent);
         captureNotificationIntent(intent);
+        captureAssistantIntent(intent);
         if (oauthManager != null) {
             oauthManager.handleDeepLink(this, intent, null);
         }
@@ -511,6 +525,107 @@ public class MainActivity extends Activity
                 }
             }
         });
+    }
+
+    private void captureAssistantIntent(Intent intent) {
+        if (intent == null) {
+            return;
+        }
+        String payloadId = intent.getStringExtra(
+                com.agy.assistant.AssistantContract.EXTRA_PAYLOAD_ID);
+        if (payloadId != null && !payloadId.trim().isEmpty()) {
+            String trimmed = payloadId.trim();
+            if (pendingAssistantPayloadId != null && !pendingAssistantPayloadId.equals(trimmed)) {
+                com.agy.assistant.AssistantPayload stale =
+                        com.agy.assistant.AssistantPayloadStore.take(pendingAssistantPayloadId);
+                if (stale != null) {
+                    com.agy.assistant.AssistantPayloadStore.deleteQuietly(stale.screenshotFile);
+                }
+            }
+            pendingAssistantPayloadId = trimmed;
+            intent.removeExtra(com.agy.assistant.AssistantContract.EXTRA_PAYLOAD_ID);
+            flushPendingAssistantPayload();
+        }
+    }
+
+    private void flushPendingAssistantPayload() {
+        if (pendingAssistantPayloadId == null || !appLoaded || webViewHost == null) {
+            return;
+        }
+        final WebView wv = webViewHost.getWebView();
+        if (wv == null) {
+            return;
+        }
+        final String payloadId = pendingAssistantPayloadId;
+        pendingAssistantPayloadId = null;
+        final com.agy.assistant.AssistantPayload payload =
+                com.agy.assistant.AssistantPayloadStore.take(payloadId);
+        if (payload == null) {
+            return;
+        }
+
+        final String jsonPayload;
+        try {
+            jsonPayload = payload.toJsonObject().toString();
+        } catch (Exception e) {
+            Log.w(TAG, "failed serializing assistant payload", e);
+            com.agy.assistant.AssistantPayloadStore.deleteQuietly(payload.screenshotFile);
+            return;
+        }
+
+        wv.post(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String js = "(function(raw){ try { "
+                            + "var p = JSON.parse(raw); "
+                            + "if (typeof window.__agHandleAssistantPayload === 'function') { "
+                            + "window.__agHandleAssistantPayload(p); "
+                            + "} else { "
+                            + "window.__AG_PENDING_ASSISTANT_PAYLOAD__ = p; "
+                            + "} } catch(e){} })(" + org.json.JSONObject.quote(jsonPayload) + ");";
+                    wv.evaluateJavascript(js, null);
+                } catch (Exception e) {
+                    Log.w(TAG, "failed to dispatch assistant payload", e);
+                }
+            }
+        });
+
+        if (payload.screenshotFile != null) {
+            final android.content.Context appCtx = getApplicationContext();
+            final java.io.File shotFile = payload.screenshotFile;
+            Thread t = new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final String b64 = com.agy.assistant.AssistantPayloadStore
+                            .readScreenshotBase64AndDelete(appCtx, shotFile);
+                    if (b64 == null || b64.isEmpty()) {
+                        return;
+                    }
+                    wv.post(new Runnable() {
+                        @Override
+                        public void run() {
+                            if (destroying) {
+                                return;
+                            }
+                            try {
+                                String imgJs = "(function(b64){ try { "
+                                        + "if (typeof window.__agQueueAssistantImage === 'function') { "
+                                        + "window.__agQueueAssistantImage(b64, 'image/png', 'assistant_screen.png'); "
+                                        + "} else { "
+                                        + "window.__AG_PENDING_ASSISTANT_IMAGE__ = { base64: b64, mimeType: 'image/png', filename: 'assistant_screen.png' }; "
+                                        + "} } catch(e){} })(" + org.json.JSONObject.quote(b64) + ");";
+                                wv.evaluateJavascript(imgJs, null);
+                            } catch (Exception e) {
+                                Log.w(TAG, "failed to dispatch assistant screenshot", e);
+                            }
+                        }
+                    });
+                }
+            }, "AgyAssistShotRead");
+            t.setDaemon(true);
+            t.start();
+        }
     }
 
     private void notifyWebViewForegroundState(boolean inForeground) {
@@ -593,6 +708,7 @@ public class MainActivity extends Activity
             handler.postDelayed(dispatchPendingHostResume, HOST_RESUME_FALLBACK_DELAY_MS);
         }
         flushPendingNotificationConversation();
+        flushPendingAssistantPayload();
         maybeRequestPostNotifications();
         refreshTheme();
         if (OAuthTokenStore.hasToken(this)) {

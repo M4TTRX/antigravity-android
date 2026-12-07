@@ -453,6 +453,33 @@ public final class AndroidBridge {
         }
     }
 
+    /** Returns true if Antigravity currently holds Android's Digital Assistant role/setting. */
+    @JavascriptInterface
+    public boolean isDefaultAssistant(String token) {
+        return matchesNativeBridgeToken(token)
+                && com.agy.assistant.AssistantRoleHelper.isDefaultAssistant(appContext);
+    }
+
+    /** Opens Android's Assistant role prompt (API 29+) or Voice Input / Default Apps settings. */
+    @JavascriptInterface
+    public void openAssistantSettings(String token) {
+        if (!matchesNativeBridgeToken(token)) {
+            return;
+        }
+        final MainActivity act = activityRef != null ? activityRef.get() : MainActivity.activeActivity;
+        final Context target = act != null ? act : appContext;
+        if (act != null) {
+            act.runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    com.agy.assistant.AssistantRoleHelper.openAssistantSettings(act);
+                }
+            });
+        } else {
+            com.agy.assistant.AssistantRoleHelper.openAssistantSettings(target);
+        }
+    }
+
     private boolean matchesNativeBridgeToken(String candidate) {
         if (candidate == null) {
             return false;

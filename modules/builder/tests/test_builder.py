@@ -131,6 +131,70 @@ class TestBuilder(unittest.TestCase):
         self.assertTrue(os.path.isfile(os.path.join(build_dir, "class_files.txt")))
         self.assertTrue(os.path.isfile(os.path.join(dex_dir, "classes.dex")))
 
+    def test_05_assistant_manifest_and_xml_metadata(self):
+        import subprocess
+        import xml.etree.ElementTree as ET
+
+        project_root = os.path.abspath(os.path.join(BUILDER_DIR, "..", ".."))
+        android_ns = "{http://schemas.android.com/apk/res/android}"
+
+        vis_xml = os.path.join(project_root, "app", "src", "main", "res", "xml", "voice_interaction_service.xml")
+        self.assertTrue(os.path.isfile(vis_xml), "voice_interaction_service.xml missing")
+        vis_root = ET.parse(vis_xml).getroot()
+        self.assertEqual(vis_root.tag, "voice-interaction-service")
+        self.assertEqual(
+            vis_root.attrib.get(android_ns + "sessionService"),
+            "com.agy.assistant.AgyVoiceInteractionSessionService",
+        )
+        self.assertEqual(
+            vis_root.attrib.get(android_ns + "recognitionService"),
+            "com.agy.assistant.AgyRecognitionService",
+        )
+        self.assertEqual(
+            vis_root.attrib.get(android_ns + "supportsLaunchVoiceAssistFromKeyguard"),
+            "false",
+        )
+
+        for mode_name, dev_env in [("release", "0"), ("dev", "1")]:
+            build_dir = os.path.join(self.tmp_dir, f"build_assist_{mode_name}")
+            subprocess.run(
+                [sys.executable, os.path.join(BUILDER_DIR, "01_gen_config.py"), build_dir],
+                check=True,
+                cwd=project_root,
+                env={**os.environ, "DEV_MODE": dev_env},
+            )
+            manifest_path = os.path.join(build_dir, "AndroidManifest.xml")
+            root = ET.parse(manifest_path).getroot()
+            uses_sdk = root.find("uses-sdk")
+            self.assertIsNotNone(uses_sdk)
+            self.assertEqual(uses_sdk.attrib.get(android_ns + "targetSdkVersion"), "28")
+
+            app_el = root.find("application")
+            self.assertIsNotNone(app_el)
+
+            activities = {el.attrib.get(android_ns + "name"): el for el in app_el.findall("activity")}
+            self.assertIn("com.agy.assistant.AgyAssistActivity", activities)
+            assist_act = activities["com.agy.assistant.AgyAssistActivity"]
+            self.assertEqual(assist_act.attrib.get(android_ns + "exported"), "true")
+            act_actions = [
+                a.attrib.get(android_ns + "name")
+                for flt in assist_act.findall("intent-filter")
+                for a in flt.findall("action")
+            ]
+            self.assertIn("android.intent.action.ASSIST", act_actions)
+
+            services = {el.attrib.get(android_ns + "name"): el for el in app_el.findall("service")}
+            self.assertIn("com.agy.assistant.AgyVoiceInteractionService", services)
+            self.assertIn("com.agy.assistant.AgyVoiceInteractionSessionService", services)
+            self.assertIn("com.agy.assistant.AgyRecognitionService", services)
+
+            vis_svc = services["com.agy.assistant.AgyVoiceInteractionService"]
+            self.assertEqual(vis_svc.attrib.get(android_ns + "permission"), "android.permission.BIND_VOICE_INTERACTION")
+            self.assertEqual(
+                services["com.agy.assistant.AgyVoiceInteractionSessionService"].attrib.get(android_ns + "permission"),
+                "android.permission.BIND_VOICE_INTERACTION",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

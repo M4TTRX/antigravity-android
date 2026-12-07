@@ -1973,6 +1973,98 @@ assert.strictEqual(deleteCalls[0].path, '/storage/emulated/0/Documents/MyApp');
 d2.deleteBtn.click();
 assert.strictEqual(deleteCalls.length, 1, 'duplicate confirm click must not trigger second native delete');
 EOF
+
+    # Behavioral test: patches/assistant_bridge.js drains pending assistant
+    # payload & screenshot image, formats screen context into the composer, and
+    # supports startVoice clicks.
+    node - "$TMP/web/generated/patches/assistant_bridge.js" <<'EOF'
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+const code = fs.readFileSync(process.argv[2], 'utf8');
+
+const inputEvents = [];
+let voiceClicked = 0;
+
+const textarea = {
+  tagName: 'TEXTAREA',
+  value: '',
+  getBoundingClientRect: () => ({ width: 300, height: 60 }),
+  focus() {},
+  dispatchEvent(ev) {
+    inputEvents.push(ev.type);
+    return true;
+  }
+};
+
+const voiceBtn = {
+  tagName: 'BUTTON',
+  disabled: false,
+  textContent: '',
+  getBoundingClientRect: () => ({ width: 40, height: 40 }),
+  getAttribute(k) {
+    return k === 'aria-label' ? 'Voice Mode' : null;
+  },
+  click() {
+    voiceClicked++;
+  }
+};
+
+const pastedImages = [];
+const mockDocument = {
+  activeElement: textarea,
+  documentElement: {},
+  querySelectorAll(sel) {
+    if (sel === 'textarea') return [textarea];
+    if (sel.indexOf('button') >= 0) return [voiceBtn];
+    return [];
+  }
+};
+
+const sandbox = {
+  console,
+  document: mockDocument,
+  Event: function (type, init) { return Object.assign({ type }, init); },
+  setTimeout: (fn) => { fn(); return 1; },
+  clearTimeout: () => {},
+  __agPasteImage(b64, mimeType, filename) {
+    pastedImages.push({ b64, mimeType, filename });
+    return true;
+  },
+  __AG_PENDING_ASSISTANT_PAYLOAD__: {
+    prompt: 'Summarize this page',
+    sourcePackage: 'com.android.chrome',
+    webUrl: 'https://example.com/docs',
+    screenText: 'Heading\nParagraph body',
+    startVoice: false,
+    autoSend: false
+  },
+  __AG_PENDING_ASSISTANT_IMAGE__: {
+    base64: 'iVBORw0KGgo=',
+    mimeType: 'image/png',
+    filename: 'assistant_screen.png'
+  }
+};
+sandbox.window = sandbox;
+sandbox.globalThis = sandbox;
+
+vm.runInNewContext(code, sandbox);
+
+assert.strictEqual(sandbox.__AG_PENDING_ASSISTANT_PAYLOAD__, null, 'pending payload must be drained');
+assert.strictEqual(sandbox.__AG_PENDING_ASSISTANT_IMAGE__, null, 'pending image must be drained');
+assert.ok(textarea.value.includes('App: com.android.chrome'), 'composer text must include sourcePackage');
+assert.ok(textarea.value.includes('URL: https://example.com/docs'), 'composer text must include webUrl');
+assert.ok(textarea.value.includes('[Screen Context]\nHeading\nParagraph body'), 'composer text must include screenText');
+assert.ok(textarea.value.endsWith('Summarize this page'), 'composer text must include prompt');
+assert.ok(inputEvents.includes('input'), 'input event must fire when updating composer');
+assert.strictEqual(pastedImages.length, 1, 'pending screenshot must be forwarded to __agPasteImage');
+assert.strictEqual(pastedImages[0].b64, 'iVBORw0KGgo=');
+assert.strictEqual(pastedImages[0].filename, 'assistant_screen.png');
+
+sandbox.__agHandleAssistantPayload({ startVoice: true });
+assert.strictEqual(voiceClicked, 1, 'startVoice payload must click visible Voice button');
+EOF
 fi
 
 echo "web build selftest: OK"
