@@ -13,9 +13,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: 'Release Tag (e.g. v2.38.0.7)'
+        description: 'Release Tag (e.g. v2.38.0.8)'
         required: false
-        default: 'v2.38.0.7'
+        default: 'v2.38.0.8'
       draft:
         description: 'Create Draft Release'
         type: boolean
@@ -151,13 +151,12 @@ jobs:
 
             ---
 
-            ### What's New in v2.38.0.7 (Antigravity 2.38.0)
+            ### What's New in v2.38.0.8 (Antigravity 2.38.0 — Assistant & Phone Mode)
 
-            * **Upstream Antigravity 2.38.0:** Updated `language_server` (`2.38.0-6251994718011392`) and embedded web UI assets with automated patch verification.
-            * **Conversation Scroll & Web UI Performance:** Fixed `web_optimizations` scroll/turn selectors (`contain: layout style`, removed `.agy-sidebar-row` `content-visibility: auto`, disabled full-viewport `mask-image` alpha passes, and stripped `.home-greeting-frosted` mobile blurs). Added `patch_main.py` passes to hoist `CustomMarkdown` static `<style>`/`has()` rules into `<head>`, optimize `IIb()` scroll distance checks, tune upward pagination batches (`8..15` steps), coordinate `cEb`/`cQ` `overflowAnchor` restoration, and scope patch `MutationObserver`s off chat streaming.
-            * **Lease-Based CPU WakeLock (`WakeLockHolder`):** Replaced the continuous 24/7 `agy::core` partial wake lock with ref-counted holds (`ui_foreground`, `gateway`, `js_agent_turn`) and bounded activity/RPC leases (`10 min` OS timeout cap) to eliminate idle background drain while keeping active turns alive.
-            * **RAM, Warm-Start & On-Device Build Fixes:** Tuned `GOGC=65` in the `5500–7500 MiB` tier (keeping `--enable_sidecars` active at `>= 5.5 GB`), guarded `WebViewFactory` `requestFocus`, added a `(path, length, lastModified)` LRU cache in `LocalAssetServer`, stamped `patchBashBinary` and `syncBuiltinPlugins`, deduplicated `RootResilience`, pre-filtered `SensitiveDataRedactor`, and guarded `build_apk.sh` against overwriting glibc `liblse_compat.so` with Bionic `clang`.
-            * **Prior v2.36.0.3–v2.36.0.4 Highlights:** Dynamic `node` Bionic bridge (`BRIDGE_FORMAT = 8`), plugin OAuth redirect & local GitHub Device Flow, background stream continuity (`RENDERER_PRIORITY_IMPORTANT`), step-by-step Android Back, `OnboardingSeeder` hash-guarded `AGENTS.md`, and `APP_VERSION_NAME=2.36.0.5` (`versionCode=2360005`).
+            * **Android Digital Assistant Registration & Quick-Sheet Overlay (#1):** Registers Antigravity as an Android Digital Assistant (`ACTION_ASSIST` + full `VoiceInteractionService`, `VoiceInteractionSessionService`, `RecognitionService` stack) with a native quick-sheet overlay, opt-in screen context & screenshot capture, and `assistant_bridge.js` composer handoff.
+            * **Phone Mode System Gateway (#2–#5):** Added local gateway handlers for Clock timers/alarms (`ClockHandler`), torch/volumes/brightness/auto-rotate/DND/settings & static-allowlisted Root/Shizuku toggles (`SettingsControlHandler`), parameterized contacts search (`ContactsHandler`), fail-closed confirmed call/SMS/WhatsApp (`CommHandler`), app/Maps/Camera launch (`AppLauncherHandler`), opt-in `AgyNotificationListenerService` MediaSession playback control (`MediaControlHandler`), and secret-redacted notification read/inline-reply/dismiss (`NotificationsBridgeHandler`).
+            * **CLI, Skill, Permissions UI & Safety Gates (#6–#8):** Added stdlib `agy-phone` CLI (`env/overlay/bin/agy-phone`), auto-seeded `plugins/phone` (`SKILL.md`), synchronized `AGENTS.md` guidance, fail-closed `--confirm` gating on `call_place` / `sms_send` / `notifications_reply`, `AndroidBridge` phone capability methods, and the **Phone & Assistant** Settings panel.
+            * **Prior v2.38.0.7 Highlights:** Upstream Antigravity `2.38.0` (`language_server` `2.38.0-6251994718011392`), conversation scroll & Web UI optimizations (`patch_main.py` CustomMarkdown CSS hoisting, `IIb()` scroll fast-path), lease-based CPU `WakeLockHolder`, and `GOGC=65` / `LocalAssetServer` LRU caching.
 
             ### Foundation Highlights
 
@@ -168,4 +167,4 @@ jobs:
             ---
 
             > [!NOTE]
-            > **Seamless Upgrades:** Built with the consistent embedded signing keystore (`APP_VERSION_CODE=2380007`). You can install this update directly over previous v2.x/v3.x releases without uninstalling or losing local projects.
+            > **Seamless Upgrades:** Built with the consistent embedded signing keystore (`APP_VERSION_CODE=2380008`). You can install this update directly over previous v2.x/v3.x releases without uninstalling or losing local projects.
