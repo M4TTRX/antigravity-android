@@ -27,6 +27,9 @@ public final class GatewayDispatcher {
     private final ShizukuBridge shizukuBridge;
     private final ExecHandler execHandler;
     private final SettingsControlHandler settingsControlHandler;
+    private final ContactsHandler contactsHandler;
+    private final CommHandler commHandler;
+    private final AppLauncherHandler appLauncherHandler;
 
     public GatewayDispatcher(Context context, LogRingBuffer logBuffer) {
         Context appCtx = context != null ? context.getApplicationContext() : null;
@@ -43,6 +46,9 @@ public final class GatewayDispatcher {
         this.shizukuBridge = new ShizukuBridge(context);
         this.execHandler = new ExecHandler(context, this.commandHistory, logBuffer);
         this.settingsControlHandler = new SettingsControlHandler(this.context, this.rootBridge, this.shizukuBridge);
+        this.contactsHandler = new ContactsHandler(this.context);
+        this.commHandler = new CommHandler(this.context);
+        this.appLauncherHandler = new AppLauncherHandler(this.context);
     }
 
     public JSONObject dispatch(String command, JSONObject payload) {
@@ -157,6 +163,26 @@ public final class GatewayDispatcher {
                 return settingsControlHandler.handleSettingOpen(payload);
             case "setting_toggle":
                 return settingsControlHandler.handleSettingToggle(payload);
+            case "contacts_search":
+                return contactsHandler.handleContactsSearch(payload);
+            case "call_dial":
+                return commHandler.handleCallDial(payload);
+            case "call_place":
+                return commHandler.handleCallPlace(payload);
+            case "sms_compose":
+                return commHandler.handleSmsCompose(payload);
+            case "sms_send":
+                return commHandler.handleSmsSend(payload);
+            case "whatsapp_open":
+                return commHandler.handleWhatsappOpen(payload);
+            case "app_list":
+                return appLauncherHandler.handleAppList(payload);
+            case "app_launch":
+                return appLauncherHandler.handleAppLaunch(payload);
+            case "maps_open":
+                return appLauncherHandler.handleMapsOpen(payload);
+            case "camera_open":
+                return appLauncherHandler.handleCameraOpen(payload);
             default:
                 JSONObject err = new JSONObject();
                 try {
