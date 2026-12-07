@@ -1,6 +1,10 @@
 package com.agy.bridge;
 
+import android.Manifest;
 import android.content.Context;
+import android.os.Build;
+import android.provider.Settings;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
@@ -18,6 +22,7 @@ import java.lang.ref.WeakReference;
 import java.nio.charset.Charset;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadFactory;
@@ -29,11 +34,15 @@ import java.util.concurrent.ThreadFactory;
  */
 public final class AndroidBridge {
 
+    private static final String TAG = "AndroidBridge";
+
     private final Context appContext;
     private final UiBridge ui = new UiBridge();
     private final ThemeBridge themeBridge;
     private final EngineBridge engine;
     private final EngineConfigJson config;
+    private final ShizukuBridge shizukuBridge;
+    private final RootBridge rootBridge;
     private final String blobBridgeToken = createBlobBridgeToken();
     private final ExecutorService githubAuthExecutor = Executors.newFixedThreadPool(2, new ThreadFactory() {
         @Override
@@ -60,10 +69,13 @@ public final class AndroidBridge {
 
     public AndroidBridge(Context context, RuntimeManager runtime,
                          ShizukuBridge shizuku, RootBridge root, ThemeManager theme) {
-        this.appContext = context.getApplicationContext();
+        Context resolvedAppCtx = context.getApplicationContext();
+        this.appContext = resolvedAppCtx != null ? resolvedAppCtx : context;
+        this.shizukuBridge = shizuku;
+        this.rootBridge = root != null ? root : RootBridge.getShared(this.appContext);
         this.themeBridge = new ThemeBridge(theme);
         this.engine = new EngineBridge(runtime);
-        this.config = new EngineConfigJson(this.appContext, runtime, engine, shizuku, root, themeBridge);
+        this.config = new EngineConfigJson(this.appContext, runtime, engine, this.shizukuBridge, this.rootBridge, themeBridge);
     }
 
     /** Host activity, used to dismiss the native splash once the UI has painted. */
@@ -478,6 +490,110 @@ public final class AndroidBridge {
         } else {
             com.agy.assistant.AssistantRoleHelper.openAssistantSettings(target);
         }
+    }
+
+    /**
+     * Returns a JSON snapshot of Default Assistant, Phone Mode permissions,
+     * special access states, and elevated controls availability.
+     */
+    @JavascriptInterface
+    public String getPhoneCapabilities(String token) {
+        if (!matchesNativeBridgeToken(token)) {
+            return "{}";
+        }
+        try {
+            return com.agy.gateway.handlers.PhonePermissionHelper
+                    .buildStatusJson(appContext, rootBridge, shizukuBridge)
+                    .toString();
+        } catch (Exception e) {
+            Log.w(TAG, "getPhoneCapabilities failed", e);
+            return "{}";
+        }
+    }
+
+    /**
+     * Dispatches a Phone Mode / Digital Assistant permission request or system settings
+     * launch based on the normalized {@code target} key.
+     */
+    @JavascriptInterface
+    public boolean openPhonePermissionSettings(String token, String target) {
+        if (!matchesNativeBridgeToken(token)) {
+            return false;
+        }
+        final String normalized = target != null
+                ? target.trim().toLowerCase(Locale.US)
+                : "";
+        final MainActivity act = activityRef != null ? activityRef.get() : MainActivity.activeActivity;
+
+        if ("assistant".equals(normalized) || "default_assistant".equals(normalized)) {
+            try {
+                if (act != null) {
+                    act.runOnUiThread(new Runnable() {
+                        @Override
+                        public void run() {
+                            try {
+                                com.agy.assistant.AssistantRoleHelper.openAssistantSettings(act);
+                            } catch (Exception e) {
+                                Log.w(TAG, "openAssistantSettings failed on UI thread", e);
+                            }
+                        }
+                    });
+                } else {
+                    com.agy.assistant.AssistantRoleHelper.openAssistantSettings(appContext);
+                }
+                return true;
+            } catch (Exception e) {
+                Log.w(TAG, "openPhonePermissionSettings(assistant) failed", e);
+                return false;
+            }
+        }
+
+        if ("notification_listener".equals(normalized)) {
+            return com.agy.gateway.handlers.PhonePermissionHelper.openSpecialSettings(
+                    appContext, "notification_listener");
+        }
+
+        if ("write_settings".equals(normalized)) {
+            return com.agy.gateway.handlers.PhonePermissionHelper.openSpecialSettings(
+                    appContext, Settings.ACTION_MANAGE_WRITE_SETTINGS);
+        }
+
+        if ("dnd".equals(normalized)
+                || "dnd_access".equals(normalized)
+                || "notification_policy".equals(normalized)) {
+            return com.agy.gateway.handlers.PhonePermissionHelper.openSpecialSettings(
+                    appContext, Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS);
+        }
+
+        final String runtimePermission;
+        if ("contacts".equals(normalized) || "read_contacts".equals(normalized)) {
+            runtimePermission = Manifest.permission.READ_CONTACTS;
+        } else if ("call".equals(normalized) || "call_phone".equals(normalized)) {
+            runtimePermission = Manifest.permission.CALL_PHONE;
+        } else if ("sms".equals(normalized) || "send_sms".equals(normalized)) {
+            runtimePermission = Manifest.permission.SEND_SMS;
+        } else if ("record_audio".equals(normalized) || "microphone".equals(normalized)) {
+            runtimePermission = Manifest.permission.RECORD_AUDIO;
+        } else {
+            runtimePermission = null;
+        }
+
+        if (runtimePermission != null) {
+            if (act != null && !act.isFinishing()
+                    && !(Build.VERSION.SDK_INT >= 17 && act.isDestroyed())) {
+                try {
+                    act.requestPhonePermission(runtimePermission);
+                    return true;
+                } catch (Exception e) {
+                    Log.w(TAG, "requestPhonePermission failed for " + runtimePermission, e);
+                }
+            }
+            return com.agy.gateway.handlers.PhonePermissionHelper.openSpecialSettings(
+                    appContext, Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+        }
+
+        return com.agy.gateway.handlers.PhonePermissionHelper.openSpecialSettings(
+                appContext, Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
     }
 
     private boolean matchesNativeBridgeToken(String candidate) {

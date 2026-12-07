@@ -2065,6 +2065,410 @@ assert.strictEqual(pastedImages[0].filename, 'assistant_screen.png');
 sandbox.__agHandleAssistantPayload({ startVoice: true });
 assert.strictEqual(voiceClicked, 1, 'startVoice payload must click visible Voice button');
 EOF
+
+    # Behavioral test: patches/phone_assistant_settings.js passes bridge token,
+    # injects Settings entry trigger, renders live capability badges, dispatches all
+    # permission/settings targets on click, auto-refreshes, and is double-load idempotent.
+    node - "$TMP/web/generated/patches/phone_assistant_settings.js" <<'EOF'
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+
+const code = fs.readFileSync(process.argv[2], 'utf8');
+
+function createDomEnv() {
+  const docListeners = new Map();
+  const winListeners = new Map();
+
+  function makeEl(tag, attrs = {}, text = '') {
+    const attrMap = new Map();
+    const listeners = new Map();
+    const el = {
+      tagName: String(tag).toUpperCase(),
+      nodeType: 1,
+      id: attrs.id || '',
+      className: attrs.className || '',
+      type: attrs.type || '',
+      style: {},
+      parentNode: null,
+      parentElement: null,
+      children: [],
+      ownerDocument: null,
+      _text: text,
+      get firstChild() {
+        return this.children[0] || null;
+      },
+      get nextSibling() {
+        if (!this.parentNode) return null;
+        const idx = this.parentNode.children.indexOf(this);
+        return (idx >= 0 && idx + 1 < this.parentNode.children.length)
+          ? this.parentNode.children[idx + 1]
+          : null;
+      },
+      setAttribute(k, v) {
+        const sv = String(v);
+        attrMap.set(k, sv);
+        if (k === 'id') this.id = sv;
+        if (k === 'class') this.className = sv;
+      },
+      getAttribute(k) {
+        return attrMap.has(k) ? attrMap.get(k) : null;
+      },
+      hasAttribute(k) {
+        return attrMap.has(k);
+      },
+      appendChild(child) {
+        child.parentNode = this;
+        child.parentElement = this;
+        child.ownerDocument = this.ownerDocument;
+        this.children.push(child);
+        return child;
+      },
+      insertBefore(newNode, refNode) {
+        newNode.parentNode = this;
+        newNode.parentElement = this;
+        newNode.ownerDocument = this.ownerDocument;
+        const idx = this.children.indexOf(refNode);
+        if (idx >= 0) this.children.splice(idx, 0, newNode);
+        else this.children.push(newNode);
+        return newNode;
+      },
+      removeChild(child) {
+        const idx = this.children.indexOf(child);
+        if (idx >= 0) {
+          this.children.splice(idx, 1);
+          child.parentNode = null;
+          child.parentElement = null;
+        }
+        return child;
+      },
+      addEventListener(type, fn) {
+        if (!listeners.has(type)) listeners.set(type, []);
+        listeners.get(type).push(fn);
+      },
+      dispatchEvent(ev) {
+        const e = Object.assign({ target: this }, ev);
+        for (const fn of (listeners.get(e.type) || [])) fn(e);
+        return true;
+      },
+      click() {
+        this.dispatchEvent({ type: 'click', stopPropagation() {} });
+      },
+      matches(sel) {
+        return sel.split(',').some((raw) => {
+          const s = raw.trim();
+          if (!s) return false;
+          if (s === 'button' || s === 'h1' || s === 'h2' || s === 'h3') {
+            return this.tagName === s.toUpperCase();
+          }
+          if (s === '.settings-modal-container') {
+            return this.className.split(/\s+/).includes('settings-modal-container');
+          }
+          const prefixAttr = s.match(/^\[([^=^]+)\^="([^"]+)"\]$/);
+          if (prefixAttr) {
+            const val = this.getAttribute(prefixAttr[1]);
+            return val !== null && val.startsWith(prefixAttr[2]);
+          }
+          const eqAttr = s.match(/^\[([^=\]]+)="([^"]+)"\]$/);
+          if (eqAttr) {
+            return this.getAttribute(eqAttr[1]) === eqAttr[2];
+          }
+          const hasAttr = s.match(/^\[([^\]]+)\]$/);
+          if (hasAttr) {
+            return this.hasAttribute(hasAttr[1]);
+          }
+          return false;
+        });
+      },
+      querySelectorAll(sel) {
+        const out = [];
+        const walk = (n) => {
+          for (const ch of n.children) {
+            if (ch.matches(sel)) out.push(ch);
+            walk(ch);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      querySelector(sel) {
+        return this.querySelectorAll(sel)[0] || null;
+      }
+    };
+    for (const [k, v] of Object.entries(attrs)) {
+      if (k !== 'id' && k !== 'className' && k !== 'type') {
+        attrMap.set(k, String(v));
+      }
+    }
+    if (attrs.id) attrMap.set('id', String(attrs.id));
+    Object.defineProperty(el, 'textContent', {
+      get() {
+        if (this.children.length === 0) return this._text;
+        return this._text + this.children.map((c) => c.textContent).join('');
+      },
+      set(v) {
+        this._text = String(v);
+        this.children = [];
+      }
+    });
+    return el;
+  }
+
+  const head = makeEl('head');
+  const body = makeEl('body');
+  const mockDoc = {
+    readyState: 'complete',
+    visibilityState: 'visible',
+    head,
+    body,
+    documentElement: body,
+    createElement(tag) {
+      const el = makeEl(tag);
+      el.ownerDocument = mockDoc;
+      return el;
+    },
+    getElementById(id) {
+      const inHead = head.children.find((c) => c.id === id);
+      if (inHead) return inHead;
+      return body.querySelectorAll('style, div').find((c) => c.id === id) || null;
+    },
+    querySelector: (sel) => head.querySelector(sel) || body.querySelector(sel),
+    querySelectorAll: (sel) => body.querySelectorAll(sel),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of (docListeners.get(ev.type) || [])) fn(ev);
+      return true;
+    }
+  };
+  head.ownerDocument = mockDoc;
+  body.ownerDocument = mockDoc;
+
+  return {
+    makeEl,
+    head,
+    body,
+    mockDoc,
+    winListeners
+  };
+}
+
+// 1. Full bridge lifecycle, Settings trigger injection, panel badges, clicks, refresh, and double-load idempotency.
+{
+  const env = createDomEnv();
+  const settingsSheet = env.makeEl('div', { 'data-bottom-sheet-popup': '', 'data-sheet-depth': '0' });
+  const navGeneral = env.makeEl('button', { 'data-testid': 'settings-nav-item-General' }, 'General');
+  const navAppearance = env.makeEl('button', { 'data-testid': 'settings-nav-item-Appearance' }, 'Appearance');
+  const footer = env.makeEl('div', { className: 'footer' });
+  const navAccount = env.makeEl('button', { 'data-testid': 'settings-nav-item-Account' }, 'Account');
+  footer.appendChild(navAccount);
+  settingsSheet.appendChild(navGeneral);
+  settingsSheet.appendChild(navAppearance);
+  settingsSheet.appendChild(footer);
+  env.body.appendChild(settingsSheet);
+
+  const capState = {
+    ok: true,
+    default_assistant: false,
+    notification_listener_connected: false,
+    permissions: {
+      read_contacts: true,
+      call_phone: false,
+      send_sms: true,
+      record_audio: true,
+      write_settings: false,
+      dnd_access: true,
+      notification_listener: false
+    },
+    elevation: {
+      root_available: false,
+      shizuku_available: true
+    }
+  };
+
+  const capTokens = [];
+  const openCalls = [];
+
+  const sandbox = {
+    console,
+    document: env.mockDoc,
+    __AG_NATIVE_BRIDGE_TOKEN__: 'phone-tok-secret',
+    AndroidBridge: {
+      getPhoneCapabilities(tok) {
+        capTokens.push(tok);
+        if (tok !== 'phone-tok-secret') return '{}';
+        return JSON.stringify(capState);
+      },
+      openPhonePermissionSettings(tok, target) {
+        openCalls.push({ tok, target });
+        return tok === 'phone-tok-secret';
+      }
+    },
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout: () => {},
+    addEventListener(type, fn) {
+      if (!env.winListeners.has(type)) env.winListeners.set(type, []);
+      env.winListeners.get(type).push(fn);
+    },
+    dispatchEvent(ev) {
+      for (const fn of (env.winListeners.get(ev.type) || [])) fn(ev);
+      return true;
+    }
+  };
+  sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  sandbox.globalThis = sandbox;
+
+  vm.runInNewContext(code, sandbox);
+
+  const api = sandbox.__agPhoneAssistantSettings;
+  assert.ok(api, '__agPhoneAssistantSettings must be exposed');
+  assert.strictEqual(typeof api.getCapabilities, 'function');
+  assert.strictEqual(typeof api.openTarget, 'function');
+  assert.strictEqual(typeof api.openPanel, 'function');
+  assert.strictEqual(typeof api.closePanel, 'function');
+  assert.strictEqual(typeof api.refresh, 'function');
+
+  // Verify Settings trigger injected cleanly (once, not in Account footer)
+  const triggers = settingsSheet.querySelectorAll('[data-agy-phone-settings="trigger"]');
+  assert.strictEqual(triggers.length, 1, 'Phone & Assistant trigger must be injected once in Settings');
+  assert.strictEqual(footer.querySelector('[data-agy-phone-settings="trigger"]'), null, 'must not inject into Account footer');
+
+  // Verify getCapabilities passes token and returns structured object
+  const caps = api.getCapabilities();
+  assert.ok(capTokens.length >= 1 && capTokens.every((t) => t === 'phone-tok-secret'), 'getPhoneCapabilities must receive bridge token');
+  assert.strictEqual(caps.default_assistant, false);
+  assert.strictEqual(caps.permissions.read_contacts, true);
+  assert.strictEqual(caps.permissions.call_phone, false);
+  assert.strictEqual(caps.permissions.send_sms, true);
+  assert.strictEqual(caps.permissions.write_settings, false);
+  assert.strictEqual(caps.permissions.dnd_access, true);
+  assert.strictEqual(caps.permissions.notification_listener, false);
+  assert.strictEqual(caps.notification_listener_connected, false);
+  assert.strictEqual(caps.elevation.root_available, false);
+  assert.strictEqual(caps.elevation.shizuku_available, true);
+
+  // Open panel via Settings trigger click
+  triggers[0].click();
+  const dialog = env.body.querySelector('[data-agy-phone-settings="dialog"]');
+  assert.ok(dialog, 'clicking Settings trigger must open Phone & Assistant panel');
+  assert.strictEqual(api.isOpen(), true);
+
+  const badgeOk = (key) => {
+    const el = dialog.querySelector(`[data-agy-phone-settings="status-${key}"]`);
+    assert.ok(el, `missing status badge for ${key}`);
+    return el.getAttribute('data-status-ok');
+  };
+  assert.strictEqual(badgeOk('default_assistant'), 'false');
+  assert.strictEqual(badgeOk('read_contacts'), 'true');
+  assert.strictEqual(badgeOk('call_phone'), 'false');
+  assert.strictEqual(badgeOk('send_sms'), 'true');
+  assert.strictEqual(badgeOk('write_settings'), 'false');
+  assert.strictEqual(badgeOk('dnd_access'), 'true');
+  assert.strictEqual(badgeOk('notification_listener'), 'false');
+  assert.strictEqual(badgeOk('notification_listener_connected'), 'false');
+  assert.strictEqual(badgeOk('root'), 'false');
+  assert.strictEqual(badgeOk('shizuku'), 'true');
+
+  // Click all action buttons and verify token + target
+  const expectedTargets = [
+    'assistant',
+    'notification_listener',
+    'write_settings',
+    'dnd',
+    'contacts',
+    'call',
+    'sms',
+    'app_details'
+  ];
+  for (const tgt of expectedTargets) {
+    const btn = dialog.querySelector(`[data-agy-phone-settings="action-${tgt}"]`);
+    assert.ok(btn, `missing action button for target ${tgt}`);
+    btn.click();
+  }
+  assert.deepStrictEqual(
+    openCalls,
+    expectedTargets.map((t) => ({ tok: 'phone-tok-secret', target: t })),
+    'every action button must call openPhonePermissionSettings(token, target)'
+  );
+
+  // Mutate capabilities and test manual Refresh + visibilitychange + focus auto-refresh
+  capState.default_assistant = true;
+  capState.permissions.call_phone = true;
+  capState.permissions.notification_listener = true;
+  capState.notification_listener_connected = true;
+  capState.elevation.root_available = true;
+  const refreshBtn = dialog.querySelector('[data-agy-phone-settings="refresh-btn"]');
+  assert.ok(refreshBtn, 'Refresh button must exist');
+  refreshBtn.click();
+  assert.strictEqual(badgeOk('default_assistant'), 'true');
+  assert.strictEqual(badgeOk('call_phone'), 'true');
+  assert.strictEqual(badgeOk('notification_listener'), 'true');
+  assert.strictEqual(badgeOk('notification_listener_connected'), 'true');
+  assert.strictEqual(badgeOk('root'), 'true');
+
+  capState.permissions.write_settings = true;
+  env.mockDoc.visibilityState = 'visible';
+  env.mockDoc.dispatchEvent({ type: 'visibilitychange' });
+  assert.strictEqual(badgeOk('write_settings'), 'true', 'visibilitychange must auto-refresh badges');
+
+  capState.permissions.dnd_access = false;
+  sandbox.dispatchEvent({ type: 'focus' });
+  assert.strictEqual(badgeOk('dnd_access'), 'false', 'focus must auto-refresh badges');
+
+  // Double-load idempotency check
+  const capCallsBeforeReload = capTokens.length;
+  const openCallsBeforeReload = openCalls.length;
+  vm.runInNewContext(code, sandbox);
+  assert.strictEqual(
+    settingsSheet.querySelectorAll('[data-agy-phone-settings="trigger"]').length,
+    1,
+    'double-load must not duplicate Settings trigger'
+  );
+  assert.strictEqual(
+    env.body.querySelectorAll('[data-agy-phone-settings="dialog"]').length,
+    1,
+    'double-load must not duplicate dialog'
+  );
+  assert.strictEqual(capTokens.length, capCallsBeforeReload, 'double-load must be a no-op');
+  dialog.querySelector('[data-agy-phone-settings="action-assistant"]').click();
+  assert.strictEqual(openCalls.length, openCallsBeforeReload + 1, 'double-load must not double-bind listeners');
+
+  // Close panel via close button
+  const closeBtn = dialog.querySelector('[data-agy-phone-settings="close-btn"]');
+  assert.ok(closeBtn, 'Close button must exist');
+  closeBtn.click();
+  assert.strictEqual(api.isOpen(), false);
+  assert.strictEqual(env.body.querySelector('[data-agy-phone-settings="dialog"]'), null, 'close button must remove dialog');
+}
+
+// 2. Fallback check: openTarget('assistant') falls back to openAssistantSettings(token) when openPhonePermissionSettings is absent.
+{
+  const env = createDomEnv();
+  const assistCalls = [];
+  const sandbox = {
+    console,
+    document: env.mockDoc,
+    __AG_NATIVE_BRIDGE_TOKEN__: 'legacy-tok',
+    AndroidBridge: {
+      getPhoneCapabilities: () => JSON.stringify({ ok: true, default_assistant: false }),
+      openAssistantSettings: (tok) => assistCalls.push(tok)
+    },
+    setTimeout: (fn) => { fn(); return 1; },
+    clearTimeout: () => {}
+  };
+  sandbox.window = sandbox;
+  sandbox.self = sandbox;
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(code, sandbox);
+
+  const ok = sandbox.__agPhoneAssistantSettings.openTarget('assistant');
+  assert.strictEqual(ok, true, 'openTarget(assistant) fallback must return true');
+  assert.deepStrictEqual(assistCalls, ['legacy-tok'], 'openAssistantSettings fallback must receive bridge token');
+}
+EOF
 fi
 
 echo "web build selftest: OK"

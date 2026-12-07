@@ -158,7 +158,8 @@ public final class PhonePermissionHelper {
 
         Intent intent = new Intent(act);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        if (Settings.ACTION_MANAGE_WRITE_SETTINGS.equals(act)) {
+        if (Settings.ACTION_MANAGE_WRITE_SETTINGS.equals(act)
+                || Settings.ACTION_APPLICATION_DETAILS_SETTINGS.equals(act)) {
             intent.setData(Uri.parse("package:" + appCtx.getPackageName()));
         }
 
@@ -192,7 +193,8 @@ public final class PhonePermissionHelper {
         if (Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS.equals(act)
                 || Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS.equals(act)
                 || ACTION_NOTIFICATION_LISTENER_SETTINGS_LITERAL.equals(act)
-                || Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS.equals(act)) {
+                || Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS.equals(act)
+                || Settings.ACTION_APPLICATION_DETAILS_SETTINGS.equals(act)) {
             return tryStartNewTask(appCtx, new Intent(Settings.ACTION_SETTINGS));
         }
         return false;

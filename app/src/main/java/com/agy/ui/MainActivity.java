@@ -942,6 +942,10 @@ public class MainActivity extends Activity
             }
             return;
         }
+        if (requestCode == com.agy.assistant.AssistantRoleHelper.REQUEST_ROLE_ASSISTANT) {
+            notifyWebViewPhonePermissionsUpdated();
+            return;
+        }
         if (requestCode == REQUEST_FILE_CHOOSER) {
             if (filePathCallback != null) {
                 Uri[] results = null;
@@ -1075,11 +1079,36 @@ public class MainActivity extends Activity
             } else {
                 Log.i(TAG, "Phone permission result received");
             }
+            notifyWebViewPhonePermissionsUpdated();
             return;
         }
         if (requestCode == com.agy.ui.download.FileDownloader.REQUEST_STORAGE_DOWNLOAD) {
             WebView wv = (webViewHost != null) ? webViewHost.getWebView() : null;
             com.agy.ui.download.FileDownloader.onPermissionResult(this, wv, requestCode, grantResults);
         }
+    }
+
+    private void notifyWebViewPhonePermissionsUpdated() {
+        final WebView wv = (webViewHost != null) ? webViewHost.getWebView() : null;
+        if (wv == null) {
+            return;
+        }
+        wv.post(new Runnable() {
+            @Override
+            public void run() {
+                if (destroying) {
+                    return;
+                }
+                try {
+                    wv.evaluateJavascript(
+                            "(function(){ try { "
+                                    + "window.dispatchEvent(new CustomEvent('agy:phone-permissions-updated')); "
+                                    + "} catch(e){} })();",
+                            null);
+                } catch (Exception e) {
+                    Log.w(TAG, "failed to dispatch phone-permissions-updated to webView", e);
+                }
+            }
+        });
     }
 }
