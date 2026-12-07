@@ -27,6 +27,7 @@ env/
 │   │   ├── agy-fix-paths     # Shebang & path normalizer for pip/npm global scripts
 │   │   ├── agy-git-credential # Git HTTPS credential helper for GitHub plugin tokens
 │   │   ├── agy-notify        # Android status notification helper
+│   │   ├── agy-phone         # CLI wrapper for Android System Gateway Phone Mode APIs
 │   │   ├── agy-plugin-env    # Android plugin CLI env bridge (GH_TOKEN/GITHUB_TOKEN + AGY_ACCOUNT)
 │   │   ├── agy-root          # Root wrapper (uid=0) for KernelSU/bakaSU/Magisk/APatch (-mm)
 │   │   ├── agy-sys           # Root diagnostics, Doze/OOM protection, pm, and logcat helper

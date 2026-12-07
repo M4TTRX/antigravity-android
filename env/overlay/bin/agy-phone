@@ -1,0 +1,1105 @@
+#!/usr/bin/env python3
+"""
+agy-phone - CLI wrapper for Antigravity Android System Gateway Phone Mode APIs.
+
+Stdlib-only client for controlling timers, alarms, torch, volumes, brightness,
+auto-rotate, DND, settings pages/toggles, contacts, calls, SMS, WhatsApp, apps,
+maps, camera, media sessions, and notifications via the local System Gateway.
+"""
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from typing import Any, Dict, List, Optional, Tuple
+
+sys.dont_write_bytecode = True
+
+DEFAULT_TIMEOUT_SEC = 10.0
+DEFAULT_RELEASE_PORT = 45160
+DEFAULT_DEV_PORT = 45161
+
+SENSITIVE_CONFIRM_COMMANDS = frozenset({
+    "call_place",
+    "sms_send",
+    "notifications_reply",
+})
+
+SETTING_PAGES = (
+    "wifi",
+    "bluetooth",
+    "display",
+    "battery",
+    "battery_saver",
+    "sound",
+    "dnd",
+    "location",
+    "apps",
+    "notifications",
+    "airplane",
+    "accessibility",
+    "voice_input",
+    "default_apps",
+    "panel_internet",
+    "panel_volume",
+    "nfc",
+    "main",
+)
+
+SETTING_TOGGLE_TARGETS = (
+    "wifi",
+    "bluetooth",
+    "mobile_data",
+    "battery_saver",
+    "airplane_mode",
+    "nfc",
+    "dark_mode",
+)
+
+
+def _is_dev_env() -> bool:
+    app_id = (
+        os.environ.get("AGY_APPLICATION_ID", "").strip()
+        or os.environ.get("APPLICATION_ID", "").strip()
+    )
+    return (
+        os.environ.get("DEV_MODE") == "1"
+        or app_id == "com.agy.dev"
+        or "com.agy.dev" in (os.environ.get("HOME") or "")
+    )
+
+
+def _gateway_file_candidates(filename: str) -> List[str]:
+    candidates: List[str] = []
+    seen = set()
+
+    def add(path: str) -> None:
+        if not path:
+            return
+        norm = os.path.normpath(path)
+        if norm not in seen:
+            seen.add(norm)
+            candidates.append(norm)
+
+    log_dir = os.environ.get("AGY_LOG_DIR", "").strip()
+    if log_dir:
+        add(os.path.join(log_dir, filename))
+
+    home = os.environ.get("HOME", "").strip()
+    if home:
+        add(os.path.join(home, "logs", filename))
+
+    prefix = os.environ.get("PREFIX", "").strip()
+    if prefix:
+        add(os.path.join(os.path.dirname(os.path.normpath(prefix)), "logs", filename))
+
+    app_id = (
+        os.environ.get("AGY_APPLICATION_ID", "").strip()
+        or os.environ.get("APPLICATION_ID", "").strip()
+    )
+    if app_id:
+        add(os.path.join("/data/user/0", app_id, "files", "logs", filename))
+
+    if _is_dev_env():
+        add(os.path.join("/data/user/0/com.agy.dev/files/logs", filename))
+        add(os.path.join("/data/user/0/com.agy/files/logs", filename))
+    else:
+        add(os.path.join("/data/user/0/com.agy/files/logs", filename))
+        add(os.path.join("/data/user/0/com.agy.dev/files/logs", filename))
+
+    return candidates
+
+
+def resolve_gateway_url(explicit_url: Optional[str] = None) -> Tuple[str, bool]:
+    """Return (url, is_explicit) matching modules/env/bridge/client.py discovery."""
+    if explicit_url and explicit_url.strip():
+        return explicit_url.strip(), True
+
+    env_url = os.environ.get("AGY_GATEWAY_URL", "").strip()
+    if env_url:
+        return env_url, True
+
+    for pfile in _gateway_file_candidates("gateway.port"):
+        if os.path.isfile(pfile):
+            try:
+                with open(pfile, "r", encoding="utf-8") as f:
+                    port_str = f.read().strip()
+                if port_str.isdigit():
+                    return f"http://127.0.0.1:{port_str}/gateway", False
+            except OSError:
+                pass
+
+    port = DEFAULT_DEV_PORT if _is_dev_env() else DEFAULT_RELEASE_PORT
+    return f"http://127.0.0.1:{port}/gateway", False
+
+
+def resolve_gateway_token(explicit_token: Optional[str] = None) -> str:
+    if explicit_token and explicit_token.strip():
+        return explicit_token.strip()
+
+    env_tok = os.environ.get("AGY_GATEWAY_TOKEN", "").strip()
+    if env_tok:
+        return env_tok
+
+    for tfile in _gateway_file_candidates("gateway.token"):
+        if os.path.isfile(tfile):
+            try:
+                with open(tfile, "r", encoding="utf-8") as f:
+                    tok = f.read().strip()
+                if tok:
+                    return tok
+            except OSError:
+                pass
+
+    return ""
+
+
+def gateway_headers(explicit_token: Optional[str] = None) -> Dict[str, str]:
+    headers: Dict[str, str] = {"Content-Type": "application/json; charset=utf-8"}
+    token = resolve_gateway_token(explicit_token)
+    if token:
+        headers["X-AGY-Token"] = token
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
+
+
+def _post_once(
+    url: str,
+    data: bytes,
+    headers: Dict[str, str],
+    timeout: float,
+) -> Dict[str, Any]:
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        raw = resp.read().decode("utf-8", errors="replace")
+    try:
+        parsed = json.loads(raw) if raw.strip() else {}
+    except ValueError as parse_err:
+        return {"ok": False, "error": f"invalid_gateway_json: {parse_err}"}
+    if not isinstance(parsed, dict):
+        return {"ok": False, "error": "invalid_gateway_response", "raw": parsed}
+    return parsed
+
+
+def _parse_http_error(err: urllib.error.HTTPError) -> Dict[str, Any]:
+    body_text = ""
+    try:
+        body_text = err.read().decode("utf-8", errors="replace")
+    except Exception:
+        body_text = ""
+
+    if body_text.strip():
+        try:
+            parsed = json.loads(body_text)
+            if isinstance(parsed, dict):
+                parsed = dict(parsed)
+                parsed["ok"] = False
+                if "http_status" not in parsed:
+                    parsed["http_status"] = err.code
+                if "error" not in parsed:
+                    parsed["error"] = f"http_{err.code}"
+                return parsed
+        except ValueError:
+            pass
+
+    return {
+        "ok": False,
+        "error": f"http_{err.code}: {err.reason}",
+        "http_status": err.code,
+    }
+
+
+def send_gateway_command(
+    command: str,
+    payload: Optional[Dict[str, Any]] = None,
+    explicit_url: Optional[str] = None,
+    explicit_token: Optional[str] = None,
+    timeout: float = DEFAULT_TIMEOUT_SEC,
+) -> Dict[str, Any]:
+    if timeout <= 0:
+        return {"ok": False, "error": "'timeout' must be > 0"}
+    primary_url, is_explicit = resolve_gateway_url(explicit_url)
+    packet: Dict[str, Any] = {
+        "command": command,
+        "payload": payload if payload is not None else {},
+    }
+    data = json.dumps(packet, ensure_ascii=False).encode("utf-8")
+    headers = gateway_headers(explicit_token)
+
+    try:
+        return _post_once(primary_url, data, headers, timeout)
+    except urllib.error.HTTPError as he:
+        return _parse_http_error(he)
+    except (urllib.error.URLError, OSError) as first_err:
+        if not is_explicit:
+            alt_candidates: List[str] = []
+            for p in (
+                (DEFAULT_DEV_PORT, DEFAULT_RELEASE_PORT)
+                if _is_dev_env()
+                else (DEFAULT_RELEASE_PORT, DEFAULT_DEV_PORT)
+            ):
+                candidate = f"http://127.0.0.1:{p}/gateway"
+                if candidate != primary_url:
+                    alt_candidates.append(candidate)
+
+            for alt_url in alt_candidates:
+                try:
+                    return _post_once(alt_url, data, headers, timeout)
+                except urllib.error.HTTPError as he:
+                    return _parse_http_error(he)
+                except (urllib.error.URLError, OSError):
+                    continue
+
+        return {
+            "ok": False,
+            "error": f"gateway_unreachable: {first_err}",
+            "url": primary_url,
+            "command": command,
+        }
+    except (ValueError, TypeError) as req_err:
+        return {
+            "ok": False,
+            "error": f"request_error: {req_err}",
+            "url": primary_url,
+            "command": command,
+        }
+
+
+def _fail_closed_confirmation(
+    command: str,
+    payload: Dict[str, Any],
+    resp: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Ensure sensitive commands without strict confirmed=True can never report ok=True."""
+    if command not in SENSITIVE_CONFIRM_COMMANDS:
+        return resp
+    if payload.get("confirmed") is True:
+        return resp
+    if resp.get("ok") is False and resp.get("error") == "confirmation_required":
+        return resp
+    out: Dict[str, Any] = {
+        "ok": False,
+        "error": "confirmation_required",
+        "confirmation_required": True,
+        "action": command,
+    }
+    if resp.get("error") and resp.get("error") != "confirmation_required":
+        out["gateway_error"] = resp.get("error")
+    return out
+
+
+def _parse_bool_token(raw: str) -> Optional[bool]:
+    val = raw.strip().lower()
+    if val in ("on", "true", "1", "yes"):
+        return True
+    if val in ("off", "false", "0", "no"):
+        return False
+    return None
+
+
+def _parse_days_tokens(raw_items: List[str]) -> List[Any]:
+    days: List[Any] = []
+    for item in raw_items:
+        for part in item.split(","):
+            tok = part.strip()
+            if not tok:
+                continue
+            if tok.isdigit():
+                days.append(int(tok))
+            else:
+                days.append(tok)
+    return days
+
+
+def _error_result(message: str) -> Dict[str, Any]:
+    return {"ok": False, "error": message}
+
+
+# ---------------------------------------------------------------------------
+# Command builders: return (gateway_command, payload_dict) or local error dict
+# ---------------------------------------------------------------------------
+
+def _handle_status(_args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    return "phone_status", {}
+
+
+def _handle_timer_set(args: argparse.Namespace) -> Tuple[Optional[str], Dict[str, Any]]:
+    seconds = args.seconds if args.seconds is not None else args.seconds_opt
+    if seconds is None:
+        return None, _error_result("'seconds' is required")
+    if seconds <= 0:
+        return None, _error_result("'seconds' must be an integer > 0")
+    payload: Dict[str, Any] = {"seconds": int(seconds)}
+    if args.label:
+        payload["label"] = args.label
+    if args.skip_ui is not None:
+        payload["skip_ui"] = bool(args.skip_ui)
+    else:
+        payload["skip_ui"] = True
+    return "timer_set", payload
+
+
+def _handle_timer_status(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {}
+    if args.id:
+        payload["id"] = args.id
+    return "timer_status", payload
+
+
+def _handle_timer_show(_args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    return "timer_show", {}
+
+
+def _handle_timer_dismiss(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {}
+    if args.id:
+        payload["id"] = args.id
+    if args.label:
+        payload["label"] = args.label
+    return "timer_dismiss", payload
+
+
+def _handle_alarm_set(args: argparse.Namespace) -> Tuple[Optional[str], Dict[str, Any]]:
+    hour: Optional[int] = args.hour_opt
+    minute: Optional[int] = args.minute_opt
+
+    if args.hour_or_time is not None:
+        token = args.hour_or_time.strip()
+        if ":" in token:
+            parts = token.split(":", 1)
+            try:
+                parsed_h = int(parts[0])
+                parsed_m = int(parts[1])
+            except ValueError:
+                return None, _error_result("invalid HH:MM time format")
+            if hour is None:
+                hour = parsed_h
+            if minute is None:
+                minute = parsed_m
+        else:
+            try:
+                parsed_h = int(token)
+            except ValueError:
+                return None, _error_result("'hour' must be an integer between 0 and 23")
+            if hour is None:
+                hour = parsed_h
+
+    if args.minute_pos is not None and minute is None:
+        minute = args.minute_pos
+
+    if hour is None or minute is None:
+        return None, _error_result("'hour' and 'minute' are required")
+    if hour < 0 or hour > 23:
+        return None, _error_result("'hour' must be an integer between 0 and 23")
+    if minute < 0 or minute > 59:
+        return None, _error_result("'minute' must be an integer between 0 and 59")
+
+    payload: Dict[str, Any] = {"hour": int(hour), "minute": int(minute)}
+    if args.label:
+        payload["label"] = args.label
+    if args.days:
+        days_list = _parse_days_tokens(args.days)
+        if days_list:
+            payload["days"] = days_list
+    if args.skip_ui is not None:
+        payload["skip_ui"] = bool(args.skip_ui)
+    else:
+        payload["skip_ui"] = True
+    return "alarm_set", payload
+
+
+def _handle_alarm_show(_args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    return "alarm_show", {}
+
+
+def _handle_alarm_dismiss(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {}
+    if args.label:
+        payload["label"] = args.label
+    mode = args.search_mode or args.mode
+    if mode:
+        payload["search_mode"] = mode
+    if args.hour is not None:
+        payload["hour"] = int(args.hour)
+    if args.minute is not None:
+        payload["minute"] = int(args.minute)
+    return "alarm_dismiss", payload
+
+
+def _handle_torch(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    return "torch", {"state": args.state}
+
+
+def _handle_volume_get(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {}
+    if args.stream:
+        payload["stream"] = args.stream
+    return "volume_get", payload
+
+
+def _handle_volume_set(args: argparse.Namespace) -> Tuple[Optional[str], Dict[str, Any]]:
+    percent = args.percent if args.percent is not None else args.percent_pos
+    delta = args.delta
+    if percent is not None and delta is not None:
+        return None, _error_result("specify either '--percent' or '--delta', not both")
+    if percent is None and delta is None and args.mute is None and not args.ringer_mode:
+        return None, _error_result(
+            "at least one of '--percent', '--delta', '--mute'/'--unmute', or '--ringer-mode' is required"
+        )
+    payload: Dict[str, Any] = {}
+    if args.stream:
+        payload["stream"] = args.stream
+    if percent is not None:
+        payload["percent"] = int(percent) if float(percent).is_integer() else float(percent)
+    if delta is not None:
+        payload["delta"] = int(delta) if float(delta).is_integer() else float(delta)
+    if args.mute is not None:
+        payload["mute"] = bool(args.mute)
+    if args.ringer_mode:
+        payload["ringer_mode"] = args.ringer_mode
+    return "volume_set", payload
+
+
+def _handle_brightness_get(_args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    return "brightness_get", {}
+
+
+def _handle_brightness_set(args: argparse.Namespace) -> Tuple[Optional[str], Dict[str, Any]]:
+    percent = args.percent if args.percent is not None else args.percent_pos
+    if percent is None and args.auto is None:
+        return None, _error_result("at least one of '--percent' or '--auto'/'--manual' is required")
+    payload: Dict[str, Any] = {}
+    if percent is not None:
+        payload["percent"] = int(percent) if float(percent).is_integer() else float(percent)
+    if args.auto is not None:
+        payload["auto"] = bool(args.auto)
+    return "brightness_set", payload
+
+
+def _handle_autorotate_get(_args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    return "autorotate_get", {}
+
+
+def _handle_autorotate_set(args: argparse.Namespace) -> Tuple[Optional[str], Dict[str, Any]]:
+    if args.enabled_flag is not None and args.state is not None:
+        return None, _error_result("specify either positional state or '--enabled'/'--disabled', not both")
+    if args.enabled_flag is not None:
+        return "autorotate_set", {"enabled": bool(args.enabled_flag)}
+    if args.state is None:
+        return None, _error_result("expected 'on', 'off', or 'toggle'")
+    state = args.state.strip().lower()
+    if state == "toggle":
+        return "autorotate_set", {"state": "toggle"}
+    parsed = _parse_bool_token(state)
+    if parsed is None:
+        return None, _error_result("invalid state: expected 'on', 'off', or 'toggle'")
+    return "autorotate_set", {"enabled": parsed}
+
+
+def _handle_dnd_get(_args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    return "dnd_get", {}
+
+
+def _handle_dnd_set(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    return "dnd_set", {"mode": args.mode}
+
+
+def _handle_setting_open(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    return "setting_open", {"page": args.page}
+
+
+def _handle_setting_toggle(args: argparse.Namespace) -> Tuple[Optional[str], Dict[str, Any]]:
+    enabled: Optional[bool] = args.enabled_flag
+    if args.state is not None:
+        parsed = _parse_bool_token(args.state)
+        if parsed is None:
+            return None, _error_result("invalid state: expected 'on' or 'off'")
+        if enabled is not None:
+            return None, _error_result("specify either positional state or '--on'/'--off', not both")
+        enabled = parsed
+    if enabled is None:
+        return None, _error_result("state ('on'/'off' or '--on'/'--off') is required")
+    return "setting_toggle", {"target": args.target, "enabled": enabled}
+
+
+def _handle_contacts_search(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {"query": args.query}
+    if args.limit is not None:
+        payload["limit"] = int(args.limit)
+    return "contacts_search", payload
+
+
+def _handle_call_dial(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {"number": args.number}
+    if args.name:
+        payload["name"] = args.name
+    return "call_dial", payload
+
+
+def _handle_call_place(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {
+        "number": args.number,
+        "confirmed": bool(args.confirm),
+    }
+    if args.name:
+        payload["name"] = args.name
+    return "call_place", payload
+
+
+def _handle_sms_compose(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {"number": args.number}
+    if args.message is not None:
+        payload["message"] = args.message
+    return "sms_compose", payload
+
+
+def _handle_sms_send(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {
+        "number": args.number,
+        "message": args.message,
+        "confirmed": bool(args.confirm),
+    }
+    return "sms_send", payload
+
+
+def _handle_whatsapp_open(args: argparse.Namespace) -> Tuple[Optional[str], Dict[str, Any]]:
+    if not args.number and not args.message:
+        return None, _error_result("'--number' or '--message' is required")
+    payload: Dict[str, Any] = {}
+    if args.number:
+        payload["number"] = args.number
+    if args.message:
+        payload["message"] = args.message
+    return "whatsapp_open", payload
+
+
+def _handle_app_list(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {}
+    if args.query:
+        payload["query"] = args.query
+    if args.limit is not None:
+        payload["limit"] = int(args.limit)
+    return "app_list", payload
+
+
+def _handle_app_launch(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    if args.package:
+        return "app_launch", {"package": args.app_or_package}
+    return "app_launch", {"app": args.app_or_package}
+
+
+def _handle_maps_open(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {"query": args.query}
+    if args.mode:
+        payload["mode"] = args.mode
+    if args.travel_mode:
+        payload["travel_mode"] = args.travel_mode
+    return "maps_open", payload
+
+
+def _handle_camera_open(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {}
+    if args.mode:
+        payload["mode"] = args.mode
+    if args.timer is not None:
+        payload["timer_seconds"] = int(args.timer)
+    return "camera_open", payload
+
+
+def _handle_media_status(_args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    return "media_status", {}
+
+
+def _handle_media_control(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {"action": args.action}
+    if args.package:
+        payload["package"] = args.package
+    if args.position_ms is not None:
+        payload["position_ms"] = int(args.position_ms)
+    if args.delta_ms is not None:
+        payload["delta_ms"] = int(args.delta_ms)
+    return "media_control", payload
+
+
+def _handle_media_play(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {"query": args.query}
+    if args.app:
+        payload["app"] = args.app
+    if args.focus:
+        payload["focus"] = args.focus
+    return "media_play_search", payload
+
+
+def _handle_notifications_list(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {}
+    if args.package:
+        payload["package"] = args.package
+    if args.limit is not None:
+        payload["limit"] = int(args.limit)
+    return "notifications_list", payload
+
+
+def _handle_notifications_reply(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    payload: Dict[str, Any] = {
+        "key": args.key,
+        "message": args.message,
+        "confirmed": bool(args.confirm),
+    }
+    return "notifications_reply", payload
+
+
+def _handle_notifications_dismiss(args: argparse.Namespace) -> Tuple[str, Dict[str, Any]]:
+    return "notifications_dismiss", {"key": args.key}
+
+
+def _run_batch(args: argparse.Namespace) -> Dict[str, Any]:
+    source = args.file_opt if args.file_opt is not None else args.file_pos
+    try:
+        if source is None or source == "-":
+            raw_text = sys.stdin.read()
+        else:
+            with open(source, "r", encoding="utf-8") as f:
+                raw_text = f.read()
+    except OSError as e:
+        return _error_result(f"cannot read batch input: {e}")
+
+    if not raw_text.strip():
+        return _error_result("batch input is empty")
+
+    try:
+        items = json.loads(raw_text)
+    except ValueError as e:
+        return _error_result(f"invalid batch JSON: {e}")
+
+    if not isinstance(items, list):
+        return _error_result("batch input must be a JSON array of {command, payload} objects")
+
+    explicit_url = getattr(args, "url", None)
+    explicit_token = getattr(args, "token", None)
+    timeout = float(getattr(args, "timeout", DEFAULT_TIMEOUT_SEC))
+
+    results: List[Dict[str, Any]] = []
+    succeeded = 0
+    failed = 0
+
+    for idx, entry in enumerate(items):
+        if not isinstance(entry, dict):
+            err = _error_result("batch item must be a JSON object")
+            results.append({"index": idx, "command": "", "ok": False, "response": err})
+            failed += 1
+            continue
+
+        cmd = entry.get("command")
+        if not isinstance(cmd, str) or not cmd.strip():
+            err = _error_result("batch item requires non-empty 'command' string")
+            results.append({"index": idx, "command": "", "ok": False, "response": err})
+            failed += 1
+            continue
+        cmd = cmd.strip()
+
+        raw_payload = entry.get("payload")
+        if raw_payload is None:
+            payload: Dict[str, Any] = {}
+        elif isinstance(raw_payload, dict):
+            # Preserve payload verbatim; NEVER inject "confirmed": true.
+            payload = dict(raw_payload)
+        else:
+            err = _error_result("batch item 'payload' must be a JSON object")
+            results.append({"index": idx, "command": cmd, "ok": False, "response": err})
+            failed += 1
+            continue
+
+        resp = send_gateway_command(
+            cmd,
+            payload,
+            explicit_url=explicit_url,
+            explicit_token=explicit_token,
+            timeout=timeout,
+        )
+        resp = _fail_closed_confirmation(cmd, payload, resp)
+        item_ok = resp.get("ok") is True
+        if item_ok:
+            succeeded += 1
+        else:
+            failed += 1
+        results.append({
+            "index": idx,
+            "command": cmd,
+            "ok": item_ok,
+            "response": resp,
+        })
+
+    return {
+        "ok": failed == 0,
+        "count": len(items),
+        "succeeded": succeeded,
+        "failed": failed,
+        "results": results,
+    }
+
+
+def _format_human(resp: Dict[str, Any]) -> str:
+    if resp.get("ok") is True:
+        summary_parts = ["[OK]"]
+        for k in ("command", "action", "status", "package", "label", "mode", "state", "enabled", "count"):
+            if k in resp and resp[k] not in (None, ""):
+                summary_parts.append(f"{k}={resp[k]}")
+        return " ".join(summary_parts) + "\n" + json.dumps(resp, indent=2, ensure_ascii=False)
+
+    err = resp.get("error", "unknown error")
+    return f"[ERROR] {err}\n" + json.dumps(resp, indent=2, ensure_ascii=False)
+
+
+def _render_output(resp: Dict[str, Any], args: argparse.Namespace) -> None:
+    use_raw = getattr(args, "raw", False)
+    use_json = getattr(args, "json", False)
+    use_pretty = getattr(args, "pretty", False)
+    use_human = getattr(args, "human", False)
+
+    if use_raw and not use_pretty:
+        sys.stdout.write(json.dumps(resp, separators=(",", ":"), ensure_ascii=False) + "\n")
+    elif use_human and not use_json and not use_pretty:
+        sys.stdout.write(_format_human(resp) + "\n")
+    else:
+        sys.stdout.write(json.dumps(resp, indent=2, ensure_ascii=False) + "\n")
+
+
+def _make_global_parent() -> argparse.ArgumentParser:
+    parent = argparse.ArgumentParser(add_help=False)
+    parent.add_argument("--url", default=argparse.SUPPRESS, help="Override System Gateway URL (default: auto-discover)")
+    parent.add_argument("--token", default=argparse.SUPPRESS, help="Override gateway auth token")
+    parent.add_argument("--timeout", type=float, default=argparse.SUPPRESS, help="HTTP timeout in seconds (default: 10)")
+    parent.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="Output JSON (default)")
+    parent.add_argument("--pretty", action="store_true", default=argparse.SUPPRESS, help="Pretty-print JSON output")
+    parent.add_argument("--raw", action="store_true", default=argparse.SUPPRESS, help="Compact single-line JSON output")
+    parent.add_argument("--human", action="store_true", default=argparse.SUPPRESS, help="Human-readable summary output")
+    return parent
+
+
+def build_parser() -> argparse.ArgumentParser:
+    g = _make_global_parent()
+    parser = argparse.ArgumentParser(
+        prog="agy-phone",
+        description="Control Android phone features via the Antigravity System Gateway.",
+        parents=[g],
+    )
+    sub = parser.add_subparsers(dest="group")
+
+    # status
+    p_status = sub.add_parser("status", parents=[g], help="Show phone permissions, assistant role, and root/Shizuku status")
+    p_status.set_defaults(handler=_handle_status)
+
+    # timer
+    p_timer = sub.add_parser("timer", parents=[g], help="Manage Android Clock timers")
+    timer_sub = p_timer.add_subparsers(dest="subcommand")
+
+    p_timer_set = timer_sub.add_parser("set", parents=[g], help="Set a countdown timer")
+    p_timer_set.add_argument("seconds", nargs="?", type=int, help="Duration in seconds (> 0)")
+    p_timer_set.add_argument("--seconds", dest="seconds_opt", type=int, help=argparse.SUPPRESS)
+    p_timer_set.add_argument("--label", default="", help="Optional timer label")
+    skip_grp = p_timer_set.add_mutually_exclusive_group()
+    skip_grp.add_argument("--skip-ui", dest="skip_ui", action="store_true", default=None, help="Skip Clock UI (default)")
+    skip_grp.add_argument("--no-skip-ui", "--show-ui", dest="skip_ui", action="store_false", help="Open Clock UI when setting timer")
+    p_timer_set.set_defaults(handler=_handle_timer_set)
+
+    p_timer_status = timer_sub.add_parser("status", parents=[g], help="Check session-tracked timer status")
+    p_timer_status.add_argument("--id", default="", help="Filter by timer ID")
+    p_timer_status.set_defaults(handler=_handle_timer_status)
+
+    p_timer_show = timer_sub.add_parser("show", parents=[g], help="Open Clock timers screen")
+    p_timer_show.set_defaults(handler=_handle_timer_show)
+
+    p_timer_dismiss = timer_sub.add_parser("dismiss", parents=[g], help="Dismiss active timer")
+    p_timer_dismiss.add_argument("--id", default="", help="Tracked timer ID")
+    p_timer_dismiss.add_argument("--label", default="", help="Timer label")
+    p_timer_dismiss.set_defaults(handler=_handle_timer_dismiss)
+
+    # alarm
+    p_alarm = sub.add_parser("alarm", parents=[g], help="Manage Android Clock alarms")
+    alarm_sub = p_alarm.add_subparsers(dest="subcommand")
+
+    p_alarm_set = alarm_sub.add_parser("set", parents=[g], help="Set an alarm")
+    p_alarm_set.add_argument("hour_or_time", nargs="?", help="Hour (0-23) or HH:MM")
+    p_alarm_set.add_argument("minute_pos", nargs="?", type=int, help="Minute (0-59)")
+    p_alarm_set.add_argument("--hour", dest="hour_opt", type=int, help="Hour (0-23)")
+    p_alarm_set.add_argument("--minute", dest="minute_opt", type=int, help="Minute (0-59)")
+    p_alarm_set.add_argument("--label", default="", help="Optional alarm label")
+    p_alarm_set.add_argument("--days", nargs="+", help="Repeat days (e.g. mon wed fri or mon,wed,fri)")
+    a_skip_grp = p_alarm_set.add_mutually_exclusive_group()
+    a_skip_grp.add_argument("--skip-ui", dest="skip_ui", action="store_true", default=None, help="Skip Clock UI (default)")
+    a_skip_grp.add_argument("--no-skip-ui", "--show-ui", dest="skip_ui", action="store_false", help="Open Clock UI")
+    p_alarm_set.set_defaults(handler=_handle_alarm_set)
+
+    p_alarm_show = alarm_sub.add_parser("show", parents=[g], help="Open Clock alarms screen")
+    p_alarm_show.set_defaults(handler=_handle_alarm_show)
+
+    p_alarm_dismiss = alarm_sub.add_parser("dismiss", parents=[g], help="Dismiss an alarm")
+    p_alarm_dismiss.add_argument("--label", default="", help="Alarm label")
+    p_alarm_dismiss.add_argument("--mode", choices=["all", "label", "next", "time"], help="Alarm search mode")
+    p_alarm_dismiss.add_argument("--search-mode", choices=["all", "label", "next", "time"], help="Alarm search mode")
+    p_alarm_dismiss.add_argument("--hour", type=int, help="Alarm hour (0-23)")
+    p_alarm_dismiss.add_argument("--minute", type=int, help="Alarm minute (0-59)")
+    p_alarm_dismiss.set_defaults(handler=_handle_alarm_dismiss)
+
+    # torch
+    p_torch = sub.add_parser("torch", parents=[g], help="Control camera flashlight")
+    p_torch.add_argument("state", choices=["on", "off", "toggle"], help="Torch state")
+    p_torch.set_defaults(handler=_handle_torch)
+
+    # volume
+    p_vol = sub.add_parser("volume", parents=[g], help="Inspect or set device volume & ringer mode")
+    vol_sub = p_vol.add_subparsers(dest="subcommand")
+
+    p_vol_get = vol_sub.add_parser("get", parents=[g], help="Get volume level(s)")
+    p_vol_get.add_argument("--stream", choices=["all", "music", "ring", "alarm", "notification", "call", "voice_call"], help="Audio stream")
+    p_vol_get.set_defaults(handler=_handle_volume_get)
+
+    p_vol_set = vol_sub.add_parser("set", parents=[g], help="Set volume level, mute, or ringer mode")
+    p_vol_set.add_argument("percent_pos", nargs="?", type=float, help="Target volume percent (0-100)")
+    p_vol_set.add_argument("--stream", choices=["music", "ring", "alarm", "notification", "call", "voice_call"], help="Audio stream (default: music)")
+    p_vol_set.add_argument("--percent", type=float, help="Target volume percent (0-100)")
+    p_vol_set.add_argument("--delta", type=float, help="Relative volume percent delta (-100..100)")
+    mute_grp = p_vol_set.add_mutually_exclusive_group()
+    mute_grp.add_argument("--mute", dest="mute", action="store_true", default=None, help="Mute stream")
+    mute_grp.add_argument("--unmute", dest="mute", action="store_false", help="Unmute stream")
+    p_vol_set.add_argument("--ringer-mode", choices=["normal", "vibrate", "silent"], help="Set ringer mode")
+    p_vol_set.set_defaults(handler=_handle_volume_set)
+
+    # brightness
+    p_bri = sub.add_parser("brightness", parents=[g], help="Inspect or set screen brightness")
+    bri_sub = p_bri.add_subparsers(dest="subcommand")
+
+    p_bri_get = bri_sub.add_parser("get", parents=[g], help="Get screen brightness")
+    p_bri_get.set_defaults(handler=_handle_brightness_get)
+
+    p_bri_set = bri_sub.add_parser("set", parents=[g], help="Set screen brightness (requires WRITE_SETTINGS)")
+    p_bri_set.add_argument("percent_pos", nargs="?", type=float, help="Brightness percent (0-100)")
+    p_bri_set.add_argument("--percent", type=float, help="Brightness percent (0-100)")
+    auto_grp = p_bri_set.add_mutually_exclusive_group()
+    auto_grp.add_argument("--auto", dest="auto", action="store_true", default=None, help="Enable adaptive/auto brightness")
+    auto_grp.add_argument("--manual", "--no-auto", dest="auto", action="store_false", help="Set manual brightness mode")
+    p_bri_set.set_defaults(handler=_handle_brightness_set)
+
+    # autorotate
+    p_rot = sub.add_parser("autorotate", parents=[g], help="Inspect or set screen auto-rotate")
+    rot_sub = p_rot.add_subparsers(dest="subcommand")
+
+    p_rot_get = rot_sub.add_parser("get", parents=[g], help="Get auto-rotate state")
+    p_rot_get.set_defaults(handler=_handle_autorotate_get)
+
+    p_rot_set = rot_sub.add_parser("set", parents=[g], help="Set auto-rotate state (requires WRITE_SETTINGS)")
+    p_rot_set.add_argument("state", nargs="?", choices=["on", "off", "toggle", "true", "false"], help="Auto-rotate state")
+    rot_grp = p_rot_set.add_mutually_exclusive_group()
+    rot_grp.add_argument("--enabled", dest="enabled_flag", action="store_true", default=None, help="Enable auto-rotate")
+    rot_grp.add_argument("--disabled", dest="enabled_flag", action="store_false", help="Disable auto-rotate")
+    p_rot_set.set_defaults(handler=_handle_autorotate_set)
+
+    # dnd
+    p_dnd = sub.add_parser("dnd", parents=[g], help="Inspect or set Do Not Disturb mode")
+    dnd_sub = p_dnd.add_subparsers(dest="subcommand")
+
+    p_dnd_get = dnd_sub.add_parser("get", parents=[g], help="Get DND mode")
+    p_dnd_get.set_defaults(handler=_handle_dnd_get)
+
+    p_dnd_set = dnd_sub.add_parser("set", parents=[g], help="Set DND mode (requires Notification Policy Access)")
+    p_dnd_set.add_argument("mode", choices=["off", "all", "priority", "on", "alarms", "none"], help="DND mode")
+    p_dnd_set.set_defaults(handler=_handle_dnd_set)
+
+    # setting
+    p_set = sub.add_parser("setting", parents=[g], help="Open Android Settings pages or toggle system settings")
+    set_sub = p_set.add_subparsers(dest="subcommand")
+
+    p_set_open = set_sub.add_parser("open", parents=[g], help="Open an Android Settings screen or quick panel")
+    p_set_open.add_argument("page", choices=SETTING_PAGES, help="Settings page")
+    p_set_open.set_defaults(handler=_handle_setting_open)
+
+    p_set_toggle = set_sub.add_parser("toggle", parents=[g], help="Toggle radio/system mode (Root/Shizuku or Settings fallback)")
+    p_set_toggle.add_argument("target", choices=SETTING_TOGGLE_TARGETS, help="Target setting")
+    p_set_toggle.add_argument("state", nargs="?", choices=["on", "off", "true", "false", "1", "0"], help="Desired state")
+    tog_grp = p_set_toggle.add_mutually_exclusive_group()
+    tog_grp.add_argument("--on", "--enable", dest="enabled_flag", action="store_true", default=None, help="Enable target")
+    tog_grp.add_argument("--off", "--disable", dest="enabled_flag", action="store_false", help="Disable target")
+    p_set_toggle.set_defaults(handler=_handle_setting_toggle)
+
+    # contacts
+    p_contacts = sub.add_parser("contacts", parents=[g], help="Search Android device contacts")
+    contacts_sub = p_contacts.add_subparsers(dest="subcommand")
+
+    p_contacts_search = contacts_sub.add_parser("search", parents=[g], help="Search contacts by name or phone number")
+    p_contacts_search.add_argument("query", help="Search query")
+    p_contacts_search.add_argument("--limit", type=int, help="Maximum matches (1-25)")
+    p_contacts_search.set_defaults(handler=_handle_contacts_search)
+
+    # call
+    p_call = sub.add_parser("call", parents=[g], help="Dial or place phone calls")
+    call_sub = p_call.add_subparsers(dest="subcommand")
+
+    p_call_dial = call_sub.add_parser("dial", parents=[g], help="Open phone dialer pre-filled with number (zero-perm)")
+    p_call_dial.add_argument("number", help="Phone number")
+    p_call_dial.add_argument("--name", default="", help="Optional display name")
+    p_call_dial.set_defaults(handler=_handle_call_dial)
+
+    p_call_place = call_sub.add_parser("place", parents=[g], help="Place call immediately (requires CALL_PHONE and --confirm)")
+    p_call_place.add_argument("number", help="Phone number")
+    p_call_place.add_argument("--name", default="", help="Optional display name")
+    p_call_place.add_argument("--confirm", action="store_true", help="Explicit user confirmation to place call")
+    p_call_place.set_defaults(handler=_handle_call_place)
+
+    # sms
+    p_sms = sub.add_parser("sms", parents=[g], help="Compose or send SMS messages")
+    sms_sub = p_sms.add_subparsers(dest="subcommand")
+
+    p_sms_compose = sms_sub.add_parser("compose", parents=[g], help="Open SMS composer pre-filled with draft (zero-perm)")
+    p_sms_compose.add_argument("number", help="Recipient phone number")
+    p_sms_compose.add_argument("--message", "--body", dest="message", default=None, help="Optional draft message body")
+    p_sms_compose.set_defaults(handler=_handle_sms_compose)
+
+    p_sms_send = sms_sub.add_parser("send", parents=[g], help="Send SMS directly (requires SEND_SMS and --confirm)")
+    p_sms_send.add_argument("number", help="Recipient phone number")
+    p_sms_send.add_argument("message", help="SMS message text")
+    p_sms_send.add_argument("--confirm", action="store_true", help="Explicit user confirmation to send SMS")
+    p_sms_send.set_defaults(handler=_handle_sms_send)
+
+    # whatsapp
+    p_wa = sub.add_parser("whatsapp", parents=[g], help="Open WhatsApp chat link")
+    wa_sub = p_wa.add_subparsers(dest="subcommand")
+
+    p_wa_open = wa_sub.add_parser("open", parents=[g], help="Open WhatsApp chat via wa.me deep link")
+    p_wa_open.add_argument("--number", default="", help="Phone number (with country code)")
+    p_wa_open.add_argument("--message", "--text", dest="message", default="", help="Pre-filled message text")
+    p_wa_open.set_defaults(handler=_handle_whatsapp_open)
+
+    # app
+    p_app = sub.add_parser("app", parents=[g], help="List and launch installed Android apps")
+    app_sub = p_app.add_subparsers(dest="subcommand")
+
+    p_app_list = app_sub.add_parser("list", parents=[g], help="List launchable apps")
+    p_app_list.add_argument("--query", default="", help="Optional filter substring")
+    p_app_list.add_argument("--limit", type=int, help="Maximum apps to return (1-200)")
+    p_app_list.set_defaults(handler=_handle_app_list)
+
+    p_app_launch = app_sub.add_parser("launch", parents=[g], help="Launch an app by name or package ID")
+    p_app_launch.add_argument("app_or_package", help="App label, search query, or package name")
+    p_app_launch.add_argument("--package", action="store_true", help="Treat target strictly as Android package name")
+    p_app_launch.set_defaults(handler=_handle_app_launch)
+
+    # maps
+    p_maps = sub.add_parser("maps", parents=[g], help="Search or navigate in Maps")
+    maps_sub = p_maps.add_subparsers(dest="subcommand")
+
+    p_maps_open = maps_sub.add_parser("open", parents=[g], help="Open Maps search or turn-by-turn navigation")
+    p_maps_open.add_argument("query", help="Place, address, or query")
+    p_maps_open.add_argument("--mode", choices=["search", "navigate", "view", "directions"], help="Maps mode (default: search)")
+    p_maps_open.add_argument("--travel-mode", default="", help="Travel mode (d/drive, w/walk, b/bike, r/transit)")
+    p_maps_open.set_defaults(handler=_handle_maps_open)
+
+    # camera
+    p_cam = sub.add_parser("camera", parents=[g], help="Open Android Camera")
+    cam_sub = p_cam.add_subparsers(dest="subcommand")
+
+    p_cam_open = cam_sub.add_parser("open", parents=[g], help="Open Camera in photo, video, or selfie mode")
+    p_cam_open.add_argument("--mode", choices=["photo", "video", "selfie"], help="Camera mode (default: photo)")
+    p_cam_open.add_argument("--timer", type=int, help="Optional shutter timer seconds (0-30)")
+    p_cam_open.set_defaults(handler=_handle_camera_open)
+
+    # media
+    p_media = sub.add_parser("media", parents=[g], help="Inspect and control media playback")
+    media_sub = p_media.add_subparsers(dest="subcommand")
+
+    p_media_status = media_sub.add_parser("status", parents=[g], help="Get active media session or AudioManager status")
+    p_media_status.set_defaults(handler=_handle_media_status)
+
+    p_media_ctrl = media_sub.add_parser("control", parents=[g], help="Control media playback transport")
+    p_media_ctrl.add_argument(
+        "action",
+        choices=[
+            "play", "pause", "play_pause", "playpause", "toggle",
+            "stop", "next", "skip_next", "skip",
+            "previous", "prev", "skip_previous", "back",
+            "restart", "seek", "seek_to", "seek_by", "seekby",
+        ],
+        help="Transport action",
+    )
+    p_media_ctrl.add_argument("--package", default="", help="Target media app package or label")
+    p_media_ctrl.add_argument("--position-ms", type=int, help="Seek position in ms (for seek)")
+    p_media_ctrl.add_argument("--delta-ms", type=int, help="Relative seek delta in ms (for seek_by)")
+    p_media_ctrl.set_defaults(handler=_handle_media_control)
+
+    p_media_play = media_sub.add_parser("play", parents=[g], help="Search and play media in music apps")
+    p_media_play.add_argument("query", help="Song, artist, album, or playlist query")
+    p_media_play.add_argument("--app", default="", help="Target app (auto, spotify, ytmusic, or package name)")
+    p_media_play.add_argument("--focus", choices=["any", "artist", "album", "title", "playlist"], help="Search focus (default: any)")
+    p_media_play.set_defaults(handler=_handle_media_play)
+
+    # notifications
+    p_notif = sub.add_parser("notifications", parents=[g], help="List, reply to, or dismiss notifications (NotificationListenerService)")
+    notif_sub = p_notif.add_subparsers(dest="subcommand")
+
+    p_notif_list = notif_sub.add_parser("list", parents=[g], help="List active notifications (sensitive tokens redacted)")
+    p_notif_list.add_argument("--package", default="", help="Filter by package name")
+    p_notif_list.add_argument("--limit", type=int, help="Maximum notifications (1-50)")
+    p_notif_list.set_defaults(handler=_handle_notifications_list)
+
+    p_notif_reply = notif_sub.add_parser("reply", parents=[g], help="Send inline notification reply (requires --confirm)")
+    p_notif_reply.add_argument("key", help="Notification key from notifications list")
+    p_notif_reply.add_argument("message", help="Reply text")
+    p_notif_reply.add_argument("--confirm", action="store_true", help="Explicit user confirmation to send reply")
+    p_notif_reply.set_defaults(handler=_handle_notifications_reply)
+
+    p_notif_dismiss = notif_sub.add_parser("dismiss", parents=[g], help="Dismiss a clearable notification")
+    p_notif_dismiss.add_argument("key", help="Notification key from notifications list")
+    p_notif_dismiss.set_defaults(handler=_handle_notifications_dismiss)
+
+    # batch
+    p_batch = sub.add_parser("batch", parents=[g], help="Execute sequential JSON array of {command, payload} operations")
+    p_batch.add_argument("file_pos", nargs="?", help="JSON file path or '-' for stdin")
+    p_batch.add_argument("--file", dest="file_opt", default=None, help="JSON file path or '-' for stdin")
+    p_batch.set_defaults(is_batch=True)
+
+    return parser
+
+
+def main(argv: Optional[List[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if getattr(args, "is_batch", False):
+        resp = _run_batch(args)
+        _render_output(resp, args)
+        return 0 if resp.get("ok") is True else 1
+
+    handler = getattr(args, "handler", None)
+    if handler is None:
+        # Show relevant subparser help if a group was provided without subcommand
+        group = getattr(args, "group", None)
+        if group:
+            parser.parse_args([group, "--help"])
+        else:
+            parser.print_help()
+        return 2
+
+    cmd, payload = handler(args)
+    if cmd is None:
+        _render_output(payload, args)
+        return 1
+
+    explicit_url = getattr(args, "url", None)
+    explicit_token = getattr(args, "token", None)
+    timeout = float(getattr(args, "timeout", DEFAULT_TIMEOUT_SEC))
+
+    resp = send_gateway_command(
+        cmd,
+        payload,
+        explicit_url=explicit_url,
+        explicit_token=explicit_token,
+        timeout=timeout,
+    )
+    resp = _fail_closed_confirmation(cmd, payload, resp)
+    _render_output(resp, args)
+    return 0 if resp.get("ok") is True else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

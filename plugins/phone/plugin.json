@@ -1,0 +1,12 @@
+{
+  "name": "phone",
+  "displayName": "Phone Assistant",
+  "version": "1.0.0",
+  "description": "Control Android phone features locally via agy-phone: timers, alarms, flashlight, volume, brightness, DND, contacts, calls, SMS, apps, maps, camera, media, and notifications.",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check phone assistant permissions and status with agy-phone status",
+    "Set a 5-minute timer labeled Tea",
+    "Summarize my active notifications or control music playback"
+  ]
+}
