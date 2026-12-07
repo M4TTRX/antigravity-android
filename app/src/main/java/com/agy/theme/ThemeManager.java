@@ -2,6 +2,7 @@ package com.agy.theme;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.webkit.WebView;
 
 /**
@@ -43,6 +44,22 @@ public final class ThemeManager {
     /** Effective theme as a "light"/"dark" string (system mode is resolved). */
     public String getTheme() {
         return controller.getTheme();
+    }
+
+    public String getTheme(Configuration config) {
+        return controller.getTheme(config);
+    }
+
+    public String getSystemTheme() {
+        return controller.getSystemTheme();
+    }
+
+    public String getSystemTheme(Configuration config) {
+        return controller.getSystemTheme(config);
+    }
+
+    public boolean isSystemDark() {
+        return controller.isSystemDark();
     }
 
     public boolean isDark() {
