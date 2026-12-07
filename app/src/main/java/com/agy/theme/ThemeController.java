@@ -2,6 +2,7 @@ package com.agy.theme;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.res.Configuration;
 
 import com.agy.util.MainThreadPost;
 
@@ -81,7 +82,6 @@ public final class ThemeController {
     /** Called when the Web UI paints a visual theme, without altering user mode preference. */
     public void onVisualThemeChanged(final String visual) {
         final boolean dark = "dark".equalsIgnoreCase(visual);
-        setMode(dark ? ThemeColors.MODE_DARK : ThemeColors.MODE_LIGHT);
         LauncherIconSwitcher.scheduleSwitch(dark);
         final Activity activity = currentContext instanceof Activity
                 ? (Activity) currentContext : null;
@@ -97,17 +97,43 @@ public final class ThemeController {
 
     /** Effective theme as a "light"/"dark" string (system mode is resolved). */
     public String getTheme() {
-        return isDark() ? ThemeColors.THEME_DARK : ThemeColors.THEME_LIGHT;
+        return getTheme(null);
+    }
+
+    public String getTheme(Configuration config) {
+        return isDark(config) ? ThemeColors.THEME_DARK : ThemeColors.THEME_LIGHT;
     }
 
     public boolean isDark() {
-        return isDark(currentContext != null ? currentContext : appContext);
+        return isDark((Configuration) null);
+    }
+
+    public boolean isDark(Configuration config) {
+        Context ctx = currentContext != null ? currentContext : appContext;
+        return ThemeResolver.isDark(mode, config, ctx);
     }
 
     public boolean isDark(Context context) {
         Context ctx = context != null ? context
                 : (currentContext != null ? currentContext : appContext);
-        return ThemeResolver.isDark(mode, ctx);
+        return ThemeResolver.isDark(mode, null, ctx);
+    }
+
+    public boolean isSystemDark() {
+        return isSystemDark(null);
+    }
+
+    public boolean isSystemDark(Configuration config) {
+        Context ctx = currentContext != null ? currentContext : appContext;
+        return ThemeResolver.isSystemDark(config, ctx);
+    }
+
+    public String getSystemTheme() {
+        return getSystemTheme(null);
+    }
+
+    public String getSystemTheme(Configuration config) {
+        return isSystemDark(config) ? ThemeColors.THEME_DARK : ThemeColors.THEME_LIGHT;
     }
 
     public int getBackgroundColor() {
