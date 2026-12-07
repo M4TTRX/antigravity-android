@@ -13,6 +13,7 @@ import android.provider.Settings;
 import android.util.Log;
 
 import com.agy.assistant.AssistantRoleHelper;
+import com.agy.phone.AgyNotificationListenerService;
 import com.agy.shell.RootBridge;
 import com.agy.shell.RootManagerInfo;
 import com.agy.shell.ShizukuBridge;
@@ -122,9 +123,13 @@ public final class PhonePermissionHelper {
                 ? settingsAction.trim() : null;
 
         if (triggerPrompt && cleanPermission != null) {
-            MainActivity act = MainActivity.activeActivity;
-            if (act != null) {
-                act.requestPhonePermission(cleanPermission);
+            if ("notification_listener".equalsIgnoreCase(cleanPermission)) {
+                openSpecialSettings(context, cleanPermission);
+            } else {
+                MainActivity act = MainActivity.activeActivity;
+                if (act != null) {
+                    act.requestPhonePermission(cleanPermission);
+                }
             }
         }
 
@@ -146,6 +151,10 @@ public final class PhonePermissionHelper {
         }
         Context appCtx = resolveAppContext(context);
         String act = action.trim();
+        if ("notification_listener".equalsIgnoreCase(act)
+                || ACTION_NOTIFICATION_LISTENER_SETTINGS_LITERAL.equals(act)) {
+            act = Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS;
+        }
 
         Intent intent = new Intent(act);
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
@@ -238,6 +247,7 @@ public final class PhonePermissionHelper {
 
             resp.put("ok", true);
             resp.put("default_assistant", AssistantRoleHelper.isDefaultAssistant(appCtx));
+            resp.put("notification_listener_connected", AgyNotificationListenerService.isConnected());
             resp.put("permissions", permissions);
             resp.put("elevation", elevation);
         } catch (Exception e) {

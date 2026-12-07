@@ -195,6 +195,53 @@ class TestBuilder(unittest.TestCase):
                 "android.permission.BIND_VOICE_INTERACTION",
             )
 
+    def test_06_notification_listener_manifest(self):
+        import subprocess
+        import xml.etree.ElementTree as ET
+
+        project_root = os.path.abspath(os.path.join(BUILDER_DIR, "..", ".."))
+        android_ns = "{http://schemas.android.com/apk/res/android}"
+
+        for mode_name, dev_env, expected_pkg in [("release", "0", "com.agy"), ("dev", "1", "com.agy.dev")]:
+            build_dir = os.path.join(self.tmp_dir, f"build_nls_{mode_name}")
+            subprocess.run(
+                [sys.executable, os.path.join(BUILDER_DIR, "01_gen_config.py"), build_dir],
+                check=True,
+                cwd=project_root,
+                env={**os.environ, "DEV_MODE": dev_env},
+            )
+            manifest_path = os.path.join(build_dir, "AndroidManifest.xml")
+            root = ET.parse(manifest_path).getroot()
+            self.assertEqual(root.attrib.get("package"), expected_pkg)
+
+            uses_sdk = root.find("uses-sdk")
+            self.assertIsNotNone(uses_sdk)
+            self.assertEqual(uses_sdk.attrib.get(android_ns + "minSdkVersion"), "24")
+            self.assertEqual(uses_sdk.attrib.get(android_ns + "targetSdkVersion"), "28")
+
+            app_el = root.find("application")
+            self.assertIsNotNone(app_el)
+
+            activities = {el.attrib.get(android_ns + "name"): el for el in app_el.findall("activity")}
+            self.assertIn("com.agy.ui.MainActivity", activities)
+            self.assertEqual(activities["com.agy.ui.MainActivity"].attrib.get(android_ns + "exported"), "false")
+
+            services = {el.attrib.get(android_ns + "name"): el for el in app_el.findall("service")}
+            self.assertIn("com.agy.phone.AgyNotificationListenerService", services)
+            nls = services["com.agy.phone.AgyNotificationListenerService"]
+            self.assertEqual(nls.attrib.get(android_ns + "exported"), "true")
+            self.assertEqual(
+                nls.attrib.get(android_ns + "permission"),
+                "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
+            )
+            self.assertEqual(nls.attrib.get(android_ns + "label"), "Antigravity Phone Listener")
+            nls_actions = [
+                a.attrib.get(android_ns + "name")
+                for flt in nls.findall("intent-filter")
+                for a in flt.findall("action")
+            ]
+            self.assertIn("android.service.notification.NotificationListenerService", nls_actions)
+
 
 if __name__ == "__main__":
     unittest.main()

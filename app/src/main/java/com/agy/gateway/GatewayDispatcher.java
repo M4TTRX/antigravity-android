@@ -30,6 +30,8 @@ public final class GatewayDispatcher {
     private final ContactsHandler contactsHandler;
     private final CommHandler commHandler;
     private final AppLauncherHandler appLauncherHandler;
+    private final MediaControlHandler mediaControlHandler;
+    private final NotificationsBridgeHandler notificationsBridgeHandler;
 
     public GatewayDispatcher(Context context, LogRingBuffer logBuffer) {
         Context appCtx = context != null ? context.getApplicationContext() : null;
@@ -49,6 +51,8 @@ public final class GatewayDispatcher {
         this.contactsHandler = new ContactsHandler(this.context);
         this.commHandler = new CommHandler(this.context);
         this.appLauncherHandler = new AppLauncherHandler(this.context);
+        this.mediaControlHandler = new MediaControlHandler(this.context);
+        this.notificationsBridgeHandler = new NotificationsBridgeHandler(this.context);
     }
 
     public JSONObject dispatch(String command, JSONObject payload) {
@@ -183,6 +187,18 @@ public final class GatewayDispatcher {
                 return appLauncherHandler.handleMapsOpen(payload);
             case "camera_open":
                 return appLauncherHandler.handleCameraOpen(payload);
+            case "media_status":
+                return mediaControlHandler.handleMediaStatus(payload);
+            case "media_control":
+                return mediaControlHandler.handleMediaControl(payload);
+            case "media_play_search":
+                return mediaControlHandler.handleMediaPlaySearch(payload);
+            case "notifications_list":
+                return notificationsBridgeHandler.handleNotificationsList(payload);
+            case "notifications_reply":
+                return notificationsBridgeHandler.handleNotificationsReply(payload);
+            case "notifications_dismiss":
+                return notificationsBridgeHandler.handleNotificationsDismiss(payload);
             default:
                 JSONObject err = new JSONObject();
                 try {

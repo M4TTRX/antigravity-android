@@ -194,5 +194,16 @@
                 android:name="android.speech"
                 android:resource="@xml/recognition_service" />
         </service>
+
+        <!-- Opt-in NotificationListenerService for media session & notification bridge -->
+        <service
+            android:name="com.agy.phone.AgyNotificationListenerService"
+            android:label="Antigravity Phone Listener"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
     </application>
 </manifest>
