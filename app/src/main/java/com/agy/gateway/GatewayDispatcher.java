@@ -26,6 +26,7 @@ public final class GatewayDispatcher {
     private final RootBridge rootBridge;
     private final ShizukuBridge shizukuBridge;
     private final ExecHandler execHandler;
+    private final SettingsControlHandler settingsControlHandler;
 
     public GatewayDispatcher(Context context, LogRingBuffer logBuffer) {
         Context appCtx = context != null ? context.getApplicationContext() : null;
@@ -41,6 +42,7 @@ public final class GatewayDispatcher {
         this.rootBridge = RootBridge.getShared(context);
         this.shizukuBridge = new ShizukuBridge(context);
         this.execHandler = new ExecHandler(context, this.commandHistory, logBuffer);
+        this.settingsControlHandler = new SettingsControlHandler(this.context, this.rootBridge, this.shizukuBridge);
     }
 
     public JSONObject dispatch(String command, JSONObject payload) {
@@ -133,6 +135,28 @@ public final class GatewayDispatcher {
                 return clockHandler.handleAlarmShow();
             case "alarm_dismiss":
                 return clockHandler.handleAlarmDismiss(payload);
+            case "torch":
+                return settingsControlHandler.handleTorch(payload);
+            case "volume_get":
+                return settingsControlHandler.handleVolumeGet(payload);
+            case "volume_set":
+                return settingsControlHandler.handleVolumeSet(payload);
+            case "brightness_get":
+                return settingsControlHandler.handleBrightnessGet();
+            case "brightness_set":
+                return settingsControlHandler.handleBrightnessSet(payload);
+            case "autorotate_get":
+                return settingsControlHandler.handleAutorotateGet();
+            case "autorotate_set":
+                return settingsControlHandler.handleAutorotateSet(payload);
+            case "dnd_get":
+                return settingsControlHandler.handleDndGet();
+            case "dnd_set":
+                return settingsControlHandler.handleDndSet(payload);
+            case "setting_open":
+                return settingsControlHandler.handleSettingOpen(payload);
+            case "setting_toggle":
+                return settingsControlHandler.handleSettingToggle(payload);
             default:
                 JSONObject err = new JSONObject();
                 try {
@@ -149,5 +173,6 @@ public final class GatewayDispatcher {
 
     public void releaseResources() {
         powerHandler.releaseAll();
+        settingsControlHandler.release();
     }
 }
