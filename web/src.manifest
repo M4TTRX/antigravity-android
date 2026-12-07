@@ -69,8 +69,5 @@ src/patches/back_navigation/install.js
 bundle iife patches/github_device_auth.js
 src/patches/github_device_auth/install.js
 
-bundle iife patches/account_switcher.js
-src/patches/account_switcher/install.js
-
 bundle iife patches/project_delete_folder.js
 src/patches/project_delete_folder/install.js
