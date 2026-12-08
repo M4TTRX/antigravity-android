@@ -81,11 +81,8 @@ web/
 │       ├── theme_sync.js
 │       ├── agent_notify.js
 │       ├── clipboard_image_paste.js
-│       ├── assistant_bridge.js
-│       ├── phone_assistant_settings.js
 │       ├── back_navigation.js
 │       ├── github_device_auth.js
-│       ├── account_switcher.js
 │       ├── project_delete_folder.js
 │       └── startup_ready.js
 ├── src/                          # Modular source fragments
@@ -119,11 +116,8 @@ web/
 | **`patches/theme_sync.js`** | IIFE | ~4.8 KB | Observes `<html>`/`<body>` theme classes and forwards token-gated changes to `AndroidBridge`. |
 | **`patches/agent_notify.js`** | IIFE | ~6.9 KB | Implements `window.nativeNotifications` (`send`, `onClicked` with cold-start buffering, `openSystemPreferences`), syncs `document.hasFocus()` to host foreground state, and bridges background agent completion/reply/approval alerts (using `[data-testid="conversation-view"]`-scoped observation, mutation-gated polling, and cached text extraction) to clickable Android notifications with conversation deep-linking. |
 | **`patches/clipboard_image_paste.js`** | IIFE | ~5.8 KB | Handles clipboard and IME (`commitContent`) image paste into the chat composer. |
-| **`patches/assistant_bridge.js`** | IIFE | ~8.7 KB | Receives prompts, opt-in screen context, voice-mode triggers, and opt-in screenshot attachments from native Android Digital Assistant entry points (`AgyVoiceInteractionSession` / `AgyAssistActivity`). |
-| **`patches/phone_assistant_settings.js`** | IIFE | ~18 KB | Injects a **"Phone & Assistant"** settings entry trigger and renders a theme-compatible modal panel showing live Default Digital Assistant, Phone Mode runtime permissions, special access (`WRITE_SETTINGS`, DND, Notification Listener), and Root/Shizuku elevation status with action buttons and auto-refresh via `AndroidBridge`. |
 | **`patches/back_navigation.js`** | IIFE | ~18 KB | Exposes `window.__agHandleBack()` for step-by-step Android Back across Settings/Customizations overlays (ancestor z-index, Back/Close/Escape), in-layout back controls, renderer-initiated `window.history.back()` (`__TSR_index > 0`), breadcrumb fallback, and clean Home `'exit'` signaling; also intercepts short taps on `[data-testid="mobile-back-to-home"]` on nested sub-routes for 1-step back (long-press >= 450ms or top-level routes jump straight to Home `/`). |
 | **`patches/github_device_auth.js`** | IIFE | ~31 KB | Injects 1-tap direct GitHub browser login (OAuth 2.0 Device Flow via `AndroidBridge`) into the `GitHub (Local)` Accounts card for both initial sign-in and multi-account "Add account", preserving manual PAT paste, while gating DOM scans to Accounts views outside chat streaming. |
-| **`patches/account_switcher.js`** | IIFE | ~16.7 KB | Renders Settings -> Accounts and Account -> Saved Accounts using native Settings primitives (`LU`/`PU`/`NU`/`OU`/`BI`/`Dgb`), auto-syncs logged-in accounts, and performs instant hot-swap switching. |
 | **`patches/project_delete_folder.js`** | IIFE | ~22 KB | Injects an optional, unchecked-by-default `"Also delete project folder from storage"` checkbox (with compact path preview and subtle danger styling when checked) into local Delete Project / Remove Workspace confirmation dialogs (scanning only when dialog nodes are added outside chat turns), invoking token-gated `Android.deleteProjectFolder(token, path)` on confirm while skipping remote/cloud and protected-root projects. |
 | **`patches/startup_ready.js`** | IIFE | ~4.7 KB | Signals first meaningful DOM render (`onUiReady`) and captures fatal JS errors. |
 | **`main.js`** | Raw + Patch | ~13 MB | Production React bundle patched by `patch_main.py`. |
@@ -136,8 +130,7 @@ web/
 
 [`patch_main.py`](patch_main.py) idempotently updates `web/generated/main.js`:
 1. **Desktop Mode Toggle:** Injects `useState`/`useCallback` hooks in Appearance settings bound to `window.Android.isDesktopMode()` and token-gated `window.Android.setDesktopMode(token, v)`, inserting a Desktop Mode `Switch` under `{label:"Theme"}`. Also upgrades legacy unauthenticated `setDesktopMode(v)` calls in patched bundles to include `window.__AG_NATIVE_BRIDGE_TOKEN__`.
-2. **Account Switcher & Auto-Vault:** Registers the `Accounts` screen in Settings navigation, embeds `Saved Accounts` inside the `Account` screen (`GOb`), and hooks `getUserStatus` sync (`I_b`) to capture signed-in accounts automatically.
-3. **Scroll & Markdown Performance (Phase 2):**
+2. **Scroll & Markdown Performance (Phase 2):**
    - Hoists `CustomMarkdown` (`pR`) static CSS blocks once into `document.head` (`style[data-agy="pr-markdown-styles"]`) and mounts `style[data-agy="pr-markdown-divider-styles"]` only when `ja` virtualized divider rules are needed, removing per-message `<style>` elements from `[data-markdown-root]`.
    - Optimizes `IIb()` with a `WeakMap` cache for `[data-turn-content="latest"]` and a distant-scroll fast path (`raw > max(2000, 2 * clientHeight)`), and coalesces `cQ` scroll-to-bottom button checks via `requestAnimationFrame`.
    - Tunes upward pagination batching (`Imb`: `minBatchSize: 8`, `multiplier: 0.35`, `maxBatchSize: 15`, `throttleMs: 150`) and coordinates `cEb` (`$P`) `scrollTop` restoration with `cQ`'s `overflowAnchor` toggle (`_agRestoreAnchor`).
@@ -168,16 +161,7 @@ web/
 | `pollGitHubDeviceAuth` | `(token, reqId, deviceCode) => void` | Polls `https://github.com/login/oauth/access_token` asynchronously and delivers status/token via `window.__agGitHubDeviceAuthCallback(reqId, json)`. |
 | `openGitHubDevicePage` | `(token, verificationUri) => boolean` | Opens GitHub's device verification page (locked to `https://github.com/login/device`) in the external browser. |
 | `copyGitHubDeviceCode` | `(token, userCode) => boolean` | Copies the 8-character GitHub device code to Android's clipboard on the UI thread. |
-| `getSavedAccounts` | `(token) => string` | Returns sanitized JSON array of saved accounts (no tokens exposed to JS). |
-| `syncCurrentAccount` | `(token, profileJson) => string` | Syncs the active token snapshot and UI profile metadata into `AccountVaultStore`. |
-| `activateSavedAccount` | `(token, accountId, outgoingProfileJson) => string` | Saves outgoing account state and atomically activates the target account's token on disk. |
-| `removeSavedAccount` | `(token, accountId) => string` | Removes a saved account from the persistent vault. |
 | `deleteProjectFolder` | `(token, rawPath) => string` | Validates a local project path against strict allowlist/denylist rules, queues no-follow recursive deletion on a background executor, and returns JSON `{ok, path, error}`. |
-| `restartCoreForAccountSwitch` | `(token) => void` | Clean core service restart fallback if hot-swap verification detects stale server state. |
-| `isDefaultAssistant` | `(token) => boolean` | Returns true when Antigravity currently holds Android's Digital Assistant role/setting. |
-| `openAssistantSettings` | `(token) => void` | Opens Android's Assistant role prompt (API 29+) or Voice Input / Default Apps settings. |
-| `getPhoneCapabilities` | `(token) => string` | Returns JSON status for Default Digital Assistant, Phone Mode runtime permissions, special access, and Root/Shizuku elevation tiers. |
-| `openPhonePermissionSettings` | `(token, target) => boolean` | Opens the requested Android permission prompt or system settings screen (`assistant`, `notification_listener`, `write_settings`, `dnd`, `contacts`, `call`, `sms`, `app_details`). |
 
 ---
 
@@ -211,4 +195,4 @@ web/
 bash web/tests/selftest.sh
 ```
 
-Verifies isolated copy integrity, confirms upstream `web/main.js` SHA-256 stays unmodified, validates all generated bundles (`node --check`), checks there are no double-wrapped IIFEs, and runs Node.js behavioral checks covering `agy:host-resume` stalled-stream recovery, `window.__agHandleBack()` + on-screen `mobile-back-to-home` 1-step back/long-press passthrough, `patches/web_optimizations.js` Plugins mobile/Flexbox CSS, `patches/github_device_auth.js` Device Flow, `patches/agent_notify.js` native notification bridge, `patches/project_delete_folder.js`, `patches/assistant_bridge.js`, and `patches/phone_assistant_settings.js`.
+Verifies isolated copy integrity, confirms upstream `web/main.js` SHA-256 stays unmodified, validates all generated bundles (`node --check`), checks there are no double-wrapped IIFEs, and runs Node.js behavioral checks covering `agy:host-resume` stalled-stream recovery, `window.__agHandleBack()` + on-screen `mobile-back-to-home` 1-step back/long-press passthrough, `patches/web_optimizations.js` Plugins mobile/Flexbox CSS, `patches/github_device_auth.js` Device Flow, and `patches/agent_notify.js` native notification bridge.

@@ -28,7 +28,6 @@ import com.agy.bridge.AndroidBridge;
 import com.agy.core.CoreRuntimeState;
 import com.agy.core.CoreServiceLauncher;
 import com.agy.oauth.OAuthManager;
-import com.agy.oauth.OAuthTokenStore;
 import com.agy.runtime.RuntimeManager;
 import com.agy.shell.RootBridge;
 import com.agy.shell.ShizukuBridge;
@@ -96,7 +95,6 @@ public class MainActivity extends Activity
     private String pendingNotificationConversationId = null;
     private String pendingAssistantPayloadId = null;
     private boolean notificationPermissionPrompted = false;
-    private long lastSyncedTokenMtime = -1L;
     private String lastAppliedTheme = null;
     private String lastSystemTheme = null;
     private boolean destroying = false;
@@ -301,17 +299,6 @@ public class MainActivity extends Activity
         } catch (Exception ignored) {
         }
         handler.postDelayed(this::startCoreService, 400);
-    }
-
-    /** Restarts CoreServerService without forcing runtime reinstallation (fallback for account switch). */
-    public void restartCoreForAccountSwitch() {
-        splash.clearFatal();
-        appLoaded = false;
-        loadedGeneration = -1;
-        splashDeadline = System.currentTimeMillis() + SPLASH_TIMEOUT_MS;
-        splash.showLoading();
-        CoreServiceLauncher.stop(this);
-        handler.postDelayed(this::startCoreService, 350);
     }
 
     /**
@@ -714,22 +701,6 @@ public class MainActivity extends Activity
         flushPendingAssistantPayload();
         maybeRequestPostNotifications();
         refreshTheme();
-        if (OAuthTokenStore.hasToken(this)) {
-            java.io.File tokenFile = OAuthTokenStore.tokenFile(this);
-            final long tokenMtime = tokenFile != null ? tokenFile.lastModified() : -1L;
-            if (tokenMtime > 0 && tokenMtime != lastSyncedTokenMtime) {
-                lastSyncedTokenMtime = tokenMtime;
-                final android.content.Context appCtx = getApplicationContext();
-                Thread t = new Thread(new Runnable() {
-                    @Override
-                    public void run() {
-                        com.agy.oauth.AccountVaultStore.syncCurrentAccount(appCtx, null);
-                    }
-                }, "AgyVaultSync");
-                t.setDaemon(true);
-                t.start();
-            }
-        }
         handler.removeCallbacks(pollServer);
         handler.post(pollServer);
     }
