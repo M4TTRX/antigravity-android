@@ -1,0 +1,37 @@
+{
+  "upstream_repo": "salmanbappi/antigravity-android",
+  "upstream_branch": "main",
+  "override_labels": [
+    "core-fix",
+    "upstream-sync",
+    "release"
+  ],
+  "seam_override_labels": [
+    "core-seam",
+    "core-fix",
+    "upstream-sync",
+    "release"
+  ],
+  "allowed_core_seams": [
+    ".github/workflows/auto-update.yml",
+    "app/src/main/java/com/agy/gateway/GatewayDispatcher.java",
+    "app/src/main/java/com/agy/ui/MainActivity.java",
+    "app/src/main/java/com/agy/ui/webview/WebViewFactory.java",
+    "modules/builder/01_gen_config.py",
+    "modules/builder/05_stage_assets.py"
+  ],
+  "tracked_core_fixes": [
+    "app/src/main/java/com/agy/bridge/AndroidBridge.java",
+    "app/src/main/java/com/agy/bridge/ThemeBridge.java",
+    "app/src/main/java/com/agy/theme/ThemeController.java",
+    "app/src/main/java/com/agy/theme/ThemeManager.java",
+    "app/src/main/java/com/agy/theme/ThemeResolver.java",
+    "app/src/main/java/com/agy/ui/webview/AppHtmlInjector.java",
+    "web/generated/boot/theme-bootstrap.js",
+    "web/generated/main.js",
+    "web/generated/patches/theme_sync.js",
+    "web/patch_main.py",
+    "web/src/boot/theme-bootstrap.js",
+    "web/src/patches/theme_sync/notify.js"
+  ]
+}

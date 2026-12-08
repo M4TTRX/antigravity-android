@@ -1,0 +1,90 @@
+name: Core Isolation Guard & Add-on Verification
+
+on:
+  pull_request:
+    branches:
+      - main
+      - dev
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches:
+      - main
+      - dev
+  schedule:
+    - cron: '0 8 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  core-isolation:
+    name: Verify Add-on Core Isolation & Upstream Mergeability
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Fork Source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python 3
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java JDK (Java 17)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install Android Packaging Tool (aapt)
+        run: |
+          for i in 1 2 3; do
+            sudo apt-get update && sudo apt-get install -y --fix-missing aapt && break || sleep 5
+          done
+
+      - name: Fetch Upstream Core Reference (salmanbappi/antigravity-android)
+        run: |
+          UPSTREAM_REPO="$(python3 -c 'import json; print(json.load(open(".github/core-isolation.json"))["upstream_repo"])')"
+          UPSTREAM_BRANCH="$(python3 -c 'import json; print(json.load(open(".github/core-isolation.json"))["upstream_branch"])')"
+          git fetch --no-tags "https://github.com/${UPSTREAM_REPO}.git" "+refs/heads/${UPSTREAM_BRANCH}:refs/remotes/upstream/${UPSTREAM_BRANCH}"
+
+      - name: Run Core Isolation Guard Self-Tests
+        run: python3 tools/ci/test_core_isolation.py
+
+      - name: Check PR Does Not Touch Core App Files
+        if: github.event_name == 'pull_request'
+        env:
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          UPSTREAM_BRANCH="$(python3 -c 'import json; print(json.load(open(".github/core-isolation.json"))["upstream_branch"])')"
+          python3 tools/ci/check_core_isolation.py pr-check \
+            --base "$BASE_SHA" \
+            --head "$HEAD_SHA" \
+            --upstream-ref "refs/remotes/upstream/${UPSTREAM_BRANCH}" \
+            --labels "$PR_LABELS" \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+
+      - name: Audit Fork Core Drift & Dry-Run Merge With Upstream
+        run: |
+          UPSTREAM_BRANCH="$(python3 -c 'import json; print(json.load(open(".github/core-isolation.json"))["upstream_branch"])')"
+          python3 tools/ci/check_core_isolation.py drift-audit \
+            --head HEAD \
+            --upstream-ref "refs/remotes/upstream/${UPSTREAM_BRANCH}" \
+            --summary-out "$GITHUB_STEP_SUMMARY"
+
+      - name: Run Add-on, Web, Env & Builder Test Suites
+        run: |
+          bash addons/tests/run_all.sh
+          bash web/tests/selftest.sh
+          bash modules/env/tests/run_all.sh
+          bash modules/builder/tests/run_all.sh
