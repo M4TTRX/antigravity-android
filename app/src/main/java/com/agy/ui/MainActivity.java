@@ -56,7 +56,6 @@ public class MainActivity extends Activity
     private static final int REQUEST_FILE_CHOOSER = 1002;
     private static final int REQUEST_MEDIA_PERMISSIONS = 1003;
     private static final int REQUEST_APP_PERMISSIONS = 1004;
-    public static final int REQUEST_PHONE_PERMISSION = 2004;
     private static final String PERMISSION_POST_NOTIFICATIONS = "android.permission.POST_NOTIFICATIONS";
     private static final long SPLASH_TIMEOUT_MS = 60000;
     private static final long POLL_STARTUP_INTERVAL_MS = 50;
@@ -93,7 +92,7 @@ public class MainActivity extends Activity
     private long pendingResumeBackgroundMs = 0L;
     private boolean pendingResumeWasStopped = false;
     private String pendingNotificationConversationId = null;
-    private String pendingAssistantPayloadId = null;
+    private final com.agy.addons.ActivityAddonDelegate addonDelegate = new com.agy.addons.ActivityAddonDelegate(this);
     private boolean notificationPermissionPrompted = false;
     private String lastAppliedTheme = null;
     private String lastSystemTheme = null;
@@ -260,10 +259,9 @@ public class MainActivity extends Activity
         splashDeadline = System.currentTimeMillis() + SPLASH_TIMEOUT_MS;
         CoreRuntimeState.setStateListener(coreStateCallback);
         com.agy.ui.download.FileDownloader.pruneStalePendingBlobsAsync(this);
-        com.agy.assistant.AssistantPayloadStore.pruneStaleFilesAsync(this);
         com.agy.gateway.handlers.NotificationHandler.ensureChannels(this);
         captureNotificationIntent(getIntent());
-        captureAssistantIntent(getIntent());
+        addonDelegate.onCreate(getIntent());
         requestAppPermissions();
 
         startCoreService();
@@ -309,7 +307,7 @@ public class MainActivity extends Activity
     @Override
     public void onPageFinished(String url) {
         Log.i(TAG, "onPageFinished " + SensitiveDataRedactor.safeUrl(url));
-        flushPendingAssistantPayload();
+        addonDelegate.onWebViewReady(webViewHost != null ? webViewHost.getWebView() : null, appLoaded);
     }
 
     @Override
@@ -375,7 +373,7 @@ public class MainActivity extends Activity
         Log.i(TAG, "dismissSplash: fading out splashView (280ms)");
         splash.dismiss();
         flushPendingNotificationConversation();
-        flushPendingAssistantPayload();
+        addonDelegate.onWebViewReady(webViewHost != null ? webViewHost.getWebView() : null, appLoaded);
         UpdateChecker.checkOnLaunch(this);
     }
 
@@ -432,14 +430,7 @@ public class MainActivity extends Activity
             splash.destroy();
         }
         com.agy.ui.download.FileDownloader.clearPendingTask();
-        if (pendingAssistantPayloadId != null) {
-            com.agy.assistant.AssistantPayload stale =
-                    com.agy.assistant.AssistantPayloadStore.take(pendingAssistantPayloadId);
-            pendingAssistantPayloadId = null;
-            if (stale != null) {
-                com.agy.assistant.AssistantPayloadStore.deleteQuietly(stale.screenshotFile);
-            }
-        }
+        addonDelegate.onDestroy();
         AppLifecycle.destroy(handler);
         if (androidBridge != null) {
             androidBridge.setActivity(null);
@@ -470,7 +461,7 @@ public class MainActivity extends Activity
         super.onNewIntent(intent);
         setIntent(intent);
         captureNotificationIntent(intent);
-        captureAssistantIntent(intent);
+        addonDelegate.onNewIntent(intent, webViewHost != null ? webViewHost.getWebView() : null, appLoaded);
         if (oauthManager != null) {
             oauthManager.handleDeepLink(this, intent, null);
         }
@@ -515,107 +506,6 @@ public class MainActivity extends Activity
                 }
             }
         });
-    }
-
-    private void captureAssistantIntent(Intent intent) {
-        if (intent == null) {
-            return;
-        }
-        String payloadId = intent.getStringExtra(
-                com.agy.assistant.AssistantContract.EXTRA_PAYLOAD_ID);
-        if (payloadId != null && !payloadId.trim().isEmpty()) {
-            String trimmed = payloadId.trim();
-            if (pendingAssistantPayloadId != null && !pendingAssistantPayloadId.equals(trimmed)) {
-                com.agy.assistant.AssistantPayload stale =
-                        com.agy.assistant.AssistantPayloadStore.take(pendingAssistantPayloadId);
-                if (stale != null) {
-                    com.agy.assistant.AssistantPayloadStore.deleteQuietly(stale.screenshotFile);
-                }
-            }
-            pendingAssistantPayloadId = trimmed;
-            intent.removeExtra(com.agy.assistant.AssistantContract.EXTRA_PAYLOAD_ID);
-            flushPendingAssistantPayload();
-        }
-    }
-
-    private void flushPendingAssistantPayload() {
-        if (pendingAssistantPayloadId == null || !appLoaded || webViewHost == null) {
-            return;
-        }
-        final WebView wv = webViewHost.getWebView();
-        if (wv == null) {
-            return;
-        }
-        final String payloadId = pendingAssistantPayloadId;
-        pendingAssistantPayloadId = null;
-        final com.agy.assistant.AssistantPayload payload =
-                com.agy.assistant.AssistantPayloadStore.take(payloadId);
-        if (payload == null) {
-            return;
-        }
-
-        final String jsonPayload;
-        try {
-            jsonPayload = payload.toJsonObject().toString();
-        } catch (Exception e) {
-            Log.w(TAG, "failed serializing assistant payload", e);
-            com.agy.assistant.AssistantPayloadStore.deleteQuietly(payload.screenshotFile);
-            return;
-        }
-
-        wv.post(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    String js = "(function(raw){ try { "
-                            + "var p = JSON.parse(raw); "
-                            + "if (typeof window.__agHandleAssistantPayload === 'function') { "
-                            + "window.__agHandleAssistantPayload(p); "
-                            + "} else { "
-                            + "window.__AG_PENDING_ASSISTANT_PAYLOAD__ = p; "
-                            + "} } catch(e){} })(" + org.json.JSONObject.quote(jsonPayload) + ");";
-                    wv.evaluateJavascript(js, null);
-                } catch (Exception e) {
-                    Log.w(TAG, "failed to dispatch assistant payload", e);
-                }
-            }
-        });
-
-        if (payload.screenshotFile != null) {
-            final android.content.Context appCtx = getApplicationContext();
-            final java.io.File shotFile = payload.screenshotFile;
-            Thread t = new Thread(new Runnable() {
-                @Override
-                public void run() {
-                    final String b64 = com.agy.assistant.AssistantPayloadStore
-                            .readScreenshotBase64AndDelete(appCtx, shotFile);
-                    if (b64 == null || b64.isEmpty()) {
-                        return;
-                    }
-                    wv.post(new Runnable() {
-                        @Override
-                        public void run() {
-                            if (destroying) {
-                                return;
-                            }
-                            try {
-                                String imgJs = "(function(b64){ try { "
-                                        + "if (typeof window.__agQueueAssistantImage === 'function') { "
-                                        + "window.__agQueueAssistantImage(b64, 'image/png', 'assistant_screen.png'); "
-                                        + "} else { "
-                                        + "window.__AG_PENDING_ASSISTANT_IMAGE__ = { base64: b64, mimeType: 'image/png', filename: 'assistant_screen.png' }; "
-                                        + "} } catch(e){} })(" + org.json.JSONObject.quote(b64) + ");";
-                                wv.evaluateJavascript(imgJs, null);
-                            } catch (Exception e) {
-                                Log.w(TAG, "failed to dispatch assistant screenshot", e);
-                            }
-                        }
-                    });
-                }
-            }, "AgyAssistShotRead");
-            t.setDaemon(true);
-            t.start();
-        }
     }
 
     private void notifyWebViewForegroundState(boolean inForeground) {
@@ -698,7 +588,7 @@ public class MainActivity extends Activity
             handler.postDelayed(dispatchPendingHostResume, HOST_RESUME_FALLBACK_DELAY_MS);
         }
         flushPendingNotificationConversation();
-        flushPendingAssistantPayload();
+        addonDelegate.onWebViewReady(webViewHost != null ? webViewHost.getWebView() : null, appLoaded);
         maybeRequestPostNotifications();
         refreshTheme();
         handler.removeCallbacks(pollServer);
@@ -932,8 +822,8 @@ public class MainActivity extends Activity
             }
             return;
         }
-        if (requestCode == com.agy.assistant.AssistantRoleHelper.REQUEST_ROLE_ASSISTANT) {
-            notifyWebViewPhonePermissionsUpdated();
+        if (addonDelegate.onActivityResult(requestCode, resultCode, data,
+                webViewHost != null ? webViewHost.getWebView() : null)) {
             return;
         }
         if (requestCode == REQUEST_FILE_CHOOSER) {
@@ -1002,31 +892,6 @@ public class MainActivity extends Activity
         }
     }
 
-    public void requestPhonePermission(final String permission) {
-        if (permission == null || permission.trim().isEmpty()) {
-            return;
-        }
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            return;
-        }
-        final String trimmed = permission.trim();
-        handler.post(new Runnable() {
-            @Override
-            public void run() {
-                if (!destroying && !isFinishing()
-                        && !(Build.VERSION.SDK_INT >= 17 && isDestroyed())) {
-                    try {
-                        if (checkSelfPermission(trimmed) != PackageManager.PERMISSION_GRANTED) {
-                            requestPermissions(new String[]{trimmed}, REQUEST_PHONE_PERMISSION);
-                        }
-                    } catch (Exception e) {
-                        Log.w(TAG, "Failed requesting phone permission: " + trimmed, e);
-                    }
-                }
-            }
-        });
-    }
-
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -1060,45 +925,13 @@ public class MainActivity extends Activity
             }
             return;
         }
-        if (requestCode == REQUEST_PHONE_PERMISSION) {
-            if (permissions != null && grantResults != null) {
-                for (int i = 0; i < permissions.length && i < grantResults.length; i++) {
-                    boolean granted = grantResults[i] == PackageManager.PERMISSION_GRANTED;
-                    Log.i(TAG, "Phone permission result: " + permissions[i] + " granted=" + granted);
-                }
-            } else {
-                Log.i(TAG, "Phone permission result received");
-            }
-            notifyWebViewPhonePermissionsUpdated();
+        if (addonDelegate.onRequestPermissionsResult(requestCode, permissions, grantResults,
+                webViewHost != null ? webViewHost.getWebView() : null)) {
             return;
         }
         if (requestCode == com.agy.ui.download.FileDownloader.REQUEST_STORAGE_DOWNLOAD) {
             WebView wv = (webViewHost != null) ? webViewHost.getWebView() : null;
             com.agy.ui.download.FileDownloader.onPermissionResult(this, wv, requestCode, grantResults);
         }
-    }
-
-    private void notifyWebViewPhonePermissionsUpdated() {
-        final WebView wv = (webViewHost != null) ? webViewHost.getWebView() : null;
-        if (wv == null) {
-            return;
-        }
-        wv.post(new Runnable() {
-            @Override
-            public void run() {
-                if (destroying) {
-                    return;
-                }
-                try {
-                    wv.evaluateJavascript(
-                            "(function(){ try { "
-                                    + "window.dispatchEvent(new CustomEvent('agy:phone-permissions-updated')); "
-                                    + "} catch(e){} })();",
-                            null);
-                } catch (Exception e) {
-                    Log.w(TAG, "failed to dispatch phone-permissions-updated to webView", e);
-                }
-            }
-        });
     }
 }

@@ -26,6 +26,7 @@ concurrency:
 jobs:
   auto-update:
     name: Check, Patch, Test & Release Upstream Update
+    if: github.event_name == 'workflow_dispatch' || github.repository == 'salmanbappi/antigravity-android'
     runs-on: ubuntu-latest
 
     steps:

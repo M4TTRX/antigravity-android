@@ -71,6 +71,13 @@ def stage_assets(staging_dir, no_bypass=False):
         shutil.copytree(plugins_src, plugins_dst)
         print(f"[OK] Staged plugins assets.")
 
+    addons_hooks_path = os.path.join(PROJECT_ROOT, "addons", "build_hooks.py")
+    if os.path.isfile(addons_hooks_path):
+        if PROJECT_ROOT not in sys.path:
+            sys.path.insert(0, PROJECT_ROOT)
+        from addons import build_hooks as addon_build_hooks
+        addon_build_hooks.stage_addons(PROJECT_ROOT, assets_dir)
+
     print(f"[OK] Staged all assets into {assets_dir}")
     return assets_dir
 

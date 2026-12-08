@@ -82,8 +82,7 @@ modules/env/
     ├── test_diagnostics.py      # Preflight and port checker tests
     ├── test_logging.py          # Structured logger and flight recorder tests
     ├── test_bridge.py           # Gateway client auth, failover, and command facade tests
-    ├── test_cli.py              # CLI integration tests for agy_system and agy_logs
-    └── test_agy_phone.py        # Unit tests for agy-phone CLI wrapper and safety gates
+    └── test_cli.py              # CLI integration tests for agy_system and agy_logs
 ```
 
 ---

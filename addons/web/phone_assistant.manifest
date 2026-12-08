@@ -1,0 +1,8 @@
+# Add-on web bundles built and injected into staged assets/web/index.html
+# without modifying core web/src.manifest or web/index.html.
+
+bundle iife assistant_bridge.js
+patches/assistant_bridge/install.js
+
+bundle iife phone_assistant_settings.js
+patches/phone_assistant_settings/install.js

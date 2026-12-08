@@ -1,4 +1,3 @@
-(function(){
 /**
  * patches/phone_assistant_settings/install.js - Default Digital Assistant &
  * Phone Mode permissions status panel and Settings entry point backed by AndroidBridge.
@@ -28,7 +27,11 @@ if (!global.__AG_PHONE_ASSISTANT_SETTINGS__) {
   }
 
   function getBridge() {
-    return global.Android || global.AndroidBridge || null;
+    var addons = global.AndroidAddons || null;
+    if (addons && typeof addons.getPhoneCapabilities === 'function') {
+      return addons;
+    }
+    return global.Android || global.AndroidBridge || addons || null;
   }
 
   function getBridgeToken() {
@@ -894,6 +897,3 @@ if (!global.__AG_PHONE_ASSISTANT_SETTINGS__) {
     install();
   }
 }
-
-
-})();

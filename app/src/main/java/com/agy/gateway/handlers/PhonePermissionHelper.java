@@ -128,7 +128,7 @@ public final class PhonePermissionHelper {
             } else {
                 MainActivity act = MainActivity.activeActivity;
                 if (act != null) {
-                    act.requestPhonePermission(cleanPermission);
+                    com.agy.addons.ActivityAddonDelegate.requestPhonePermission(act, cleanPermission);
                 }
             }
         }

@@ -71,9 +71,3 @@ src/patches/github_device_auth/install.js
 
 bundle iife patches/project_delete_folder.js
 src/patches/project_delete_folder/install.js
-
-bundle iife patches/assistant_bridge.js
-src/patches/assistant_bridge/install.js
-
-bundle iife patches/phone_assistant_settings.js
-src/patches/phone_assistant_settings/install.js

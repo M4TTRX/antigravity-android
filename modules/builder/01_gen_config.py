@@ -87,11 +87,23 @@ def main():
         f.write('    <string name="oauth_scheme">%s</string>\n' % html.escape(oauth_scheme, quote=True))
         f.write("</resources>\n")
 
-    # 3. AndroidManifest.xml (dev-aware)
+    # 3. AndroidManifest.xml (dev-aware + add-on manifest fragments)
     src_manifest = os.path.join(PROJECT_ROOT, "app", "src", "main", "AndroidManifest.xml")
     target_manifest = os.path.join(build_dir, "AndroidManifest.xml")
     with open(src_manifest, "r", encoding="utf-8") as f:
         content = f.read()
+
+    with open(target_manifest, "w", encoding="utf-8") as f:
+        f.write(content)
+
+    addons_hooks_path = os.path.join(PROJECT_ROOT, "addons", "build_hooks.py")
+    if os.path.isfile(addons_hooks_path):
+        if PROJECT_ROOT not in sys.path:
+            sys.path.insert(0, PROJECT_ROOT)
+        from addons import build_hooks as addon_build_hooks
+        addon_build_hooks.merge_manifest_fragments(PROJECT_ROOT, target_manifest)
+        with open(target_manifest, "r", encoding="utf-8") as f:
+            content = f.read()
 
     content = content.replace('${applicationId}', app_id)
     content = re.sub(r'android:versionName="[^"]+"', f'android:versionName="{app_version_name}"', content)
