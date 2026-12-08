@@ -751,8 +751,8 @@ public class MainActivity extends Activity
         if (themeManager != null) {
             themeManager.updateContext(this);
         }
-        String systemTheme = themeManager != null ? themeManager.getSystemTheme(config) : "light";
-        String resolved = themeManager != null ? themeManager.getTheme(config) : "light";
+        String systemTheme = themeManager != null ? themeManager.getSystemThemeForConfig(config) : "light";
+        String resolved = themeManager != null ? themeManager.getThemeForConfig(config) : "light";
         boolean resolvedChanged = !resolved.equals(lastAppliedTheme);
         boolean systemChanged = !systemTheme.equals(lastSystemTheme);
         if (!resolvedChanged && !systemChanged) {
