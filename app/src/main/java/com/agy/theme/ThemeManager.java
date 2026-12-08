@@ -46,16 +46,16 @@ public final class ThemeManager {
         return controller.getTheme();
     }
 
-    public String getTheme(Configuration config) {
-        return controller.getTheme(config);
+    public String getThemeForConfig(Configuration config) {
+        return controller.getThemeForConfig(config);
     }
 
     public String getSystemTheme() {
         return controller.getSystemTheme();
     }
 
-    public String getSystemTheme(Configuration config) {
-        return controller.getSystemTheme(config);
+    public String getSystemThemeForConfig(Configuration config) {
+        return controller.getSystemThemeForConfig(config);
     }
 
     public boolean isSystemDark() {
@@ -83,9 +83,7 @@ public final class ThemeManager {
     }
 
     public void applyToActivity(Activity activity) {
-        if (activity != null) {
-            ActivityPainter.apply(activity, controller.isDark());
-        }
+        controller.applyToActivity(activity);
     }
 
     public void applyToWebView(WebView webView) {
